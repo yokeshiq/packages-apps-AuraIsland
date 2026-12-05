@@ -225,6 +225,10 @@ public class IslandView {
     private ImageView mBtnNext;
     private ImageView mThumbIcon;
     private EqView mEq;
+    private LinearLayout mLyricCol;
+    private TextView mLyricMain;
+    private TextView mLyricTrans;
+    private String mLyricText = "";
     private ImageView mArt;
     private TextView mAppName;
     private TextView mTitleBig;
@@ -519,6 +523,23 @@ public class IslandView {
         mSpacer = new View(mContext);
         mHeader.addView(mSpacer);
 
+        mLyricCol = new LinearLayout(mContext);
+        mLyricCol.setOrientation(LinearLayout.VERTICAL);
+        mLyricCol.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        mLyricCol.setVisibility(View.GONE);
+        mLyricMain = makeText(11f, true, Color.WHITE);
+        mLyricMain.setEllipsize(TextUtils.TruncateAt.MARQUEE);
+        mLyricMain.setMarqueeRepeatLimit(-1);
+        mLyricMain.setSelected(true);
+        mLyricMain.setGravity(Gravity.END);
+        mLyricTrans = makeText(9f, false, 0xFFB8B8B8);
+        mLyricTrans.setEllipsize(TextUtils.TruncateAt.END);
+        mLyricTrans.setGravity(Gravity.END);
+        mLyricTrans.setVisibility(View.GONE);
+        mLyricCol.addView(mLyricMain);
+        mLyricCol.addView(mLyricTrans);
+        mHeader.addView(mLyricCol);
+
         mEq = new EqView(mContext);
         mHeader.addView(mEq);
 
@@ -792,22 +813,82 @@ public class IslandView {
         final int iconPadding = dp(mMode == 3 ? 8 : 6);
         mThumbIcon.setPadding(iconPadding, iconPadding, iconPadding, iconPadding);
         mThumbIcon.setTranslationX((mMode == 3 || mMode == 4) ? 0 : dp(3.5f));
-        final int segL = slots.left;
-        mThumbIcon.setLayoutParams(new LinearLayout.LayoutParams(segL,
-                LinearLayout.LayoutParams.MATCH_PARENT));
-        mTextCol.setVisibility(hasLeftIcon ? View.GONE : View.VISIBLE);
-        mTextCol.setLayoutParams(new LinearLayout.LayoutParams(slots.left,
-                LinearLayout.LayoutParams.MATCH_PARENT));
-        mTextCol.setGravity((mMode == 3 ? Gravity.CENTER_HORIZONTAL : Gravity.END)
-                | Gravity.CENTER_VERTICAL);
-        mSpacer.setVisibility(View.VISIBLE);
-        mSpacer.setLayoutParams(new LinearLayout.LayoutParams(slots.gap,
-                LinearLayout.LayoutParams.MATCH_PARENT));
-        mEq.setVisibility(media ? View.VISIBLE : View.GONE);
-        final LinearLayout.LayoutParams eqLp = new LinearLayout.LayoutParams(slots.right,
-                Math.min(dp(24), cl.height));
-        eqLp.gravity = Gravity.CENTER;
-        mEq.setLayoutParams(eqLp);
+        final boolean lyricPill = media && mPlaying && !TextUtils.isEmpty(mLyricText);
+        if (lyricPill) {
+            final int screenW = mContext.getResources().getDisplayMetrics().widthPixels;
+            final int targetW = Math.min(dp(296), screenW - dp(92));
+            cl.width = Math.max(pose.width, targetW);
+            mHeader.setLayoutParams(new LinearLayout.LayoutParams(cl.width,
+                    LinearLayout.LayoutParams.MATCH_PARENT));
+            final int sideW = Math.max(slots.left, (cl.width - slots.gap) / 2);
+            final int iconW = Math.min(dp(30), cl.height);
+            final LinearLayout.LayoutParams thumbLp = new LinearLayout.LayoutParams(iconW,
+                    LinearLayout.LayoutParams.MATCH_PARENT);
+            thumbLp.leftMargin = dp(6);
+            mThumbIcon.setLayoutParams(thumbLp);
+            mThumbIcon.setPadding(dp(4), dp(4), dp(4), dp(4));
+            mThumbIcon.setTranslationX(0);
+
+            mTextCol.setVisibility(View.VISIBLE);
+            final LinearLayout.LayoutParams textLp = new LinearLayout.LayoutParams(
+                    Math.max(dp(40), sideW - iconW - dp(10)),
+                    LinearLayout.LayoutParams.MATCH_PARENT);
+            textLp.leftMargin = dp(4);
+            mTextCol.setLayoutParams(textLp);
+            mTextCol.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            mTitle.setText(mTitleBig != null ? mTitleBig.getText() : "");
+            mTitle.setTextSize(11f);
+            mTitle.setTextColor(Color.WHITE);
+            mTitle.setEllipsize(TextUtils.TruncateAt.END);
+            mTitle.setGravity(Gravity.START);
+            if (mArtist != null && mArtist.getText().length() > 0) {
+                mSub.setText(mArtist.getText());
+                mSub.setTextSize(9f);
+                mSub.setTextColor(0xFFB0B0B0);
+                mSub.setEllipsize(TextUtils.TruncateAt.END);
+                mSub.setGravity(Gravity.START);
+                mSub.setVisibility(View.VISIBLE);
+            } else {
+                mSub.setVisibility(View.GONE);
+            }
+
+            mSpacer.setVisibility(View.VISIBLE);
+            mSpacer.setLayoutParams(new LinearLayout.LayoutParams(slots.gap,
+                    LinearLayout.LayoutParams.MATCH_PARENT));
+
+            final int eqW = dp(20);
+            mLyricCol.setVisibility(View.VISIBLE);
+            final LinearLayout.LayoutParams lyricLp = new LinearLayout.LayoutParams(
+                    Math.max(dp(48), sideW - eqW - dp(12)),
+                    LinearLayout.LayoutParams.MATCH_PARENT);
+            lyricLp.rightMargin = dp(4);
+            mLyricCol.setLayoutParams(lyricLp);
+
+            mEq.setVisibility(View.VISIBLE);
+            final LinearLayout.LayoutParams eqLp = new LinearLayout.LayoutParams(eqW,
+                    Math.min(dp(18), cl.height));
+            eqLp.gravity = Gravity.CENTER_VERTICAL;
+            eqLp.rightMargin = dp(8);
+            mEq.setLayoutParams(eqLp);
+        } else {
+            if (mLyricCol != null) mLyricCol.setVisibility(View.GONE);
+            final int segL = slots.left;
+            mThumbIcon.setLayoutParams(new LinearLayout.LayoutParams(segL,
+                    LinearLayout.LayoutParams.MATCH_PARENT));
+            mTextCol.setVisibility(hasLeftIcon ? View.GONE : View.VISIBLE);
+            mTextCol.setLayoutParams(new LinearLayout.LayoutParams(slots.left,
+                    LinearLayout.LayoutParams.MATCH_PARENT));
+            mTextCol.setGravity((mMode == 3 ? Gravity.CENTER_HORIZONTAL : Gravity.END)
+                    | Gravity.CENTER_VERTICAL);
+            mSpacer.setVisibility(View.VISIBLE);
+            mSpacer.setLayoutParams(new LinearLayout.LayoutParams(slots.gap,
+                    LinearLayout.LayoutParams.MATCH_PARENT));
+            mEq.setVisibility(media ? View.VISIBLE : View.GONE);
+            final LinearLayout.LayoutParams eqLp = new LinearLayout.LayoutParams(slots.right,
+                    Math.min(dp(24), cl.height));
+            eqLp.gravity = Gravity.CENTER;
+            mEq.setLayoutParams(eqLp);
+        }
         mEq.setPlaying(media && mPlaying);
         mRightBox.setVisibility(mMode != 1 ? View.VISIBLE : View.GONE);
         mRightBox.setGravity(Gravity.CENTER);
@@ -1514,6 +1595,43 @@ public class IslandView {
     }
 
     /** 更新播放进度（服务轮询调用）。 */
+    public void updateLyric(String pkg, String lyric) {
+        if (pkg != null && mPkg != null && !pkg.equals(mPkg)) return;
+        final String next = lyric == null ? "" : lyric.trim();
+        if (next.equals(mLyricText)) return;
+        final boolean hadLyric = !TextUtils.isEmpty(mLyricText);
+        final boolean hasLyric = !TextUtils.isEmpty(next);
+        mLyricText = next;
+        if (mLyricMain != null && mLyricTrans != null) {
+            if (hasLyric) {
+                final int nl = next.indexOf('\n');
+                if (nl > 0) {
+                    mLyricMain.setText(next.substring(0, nl).trim());
+                    final String trans = next.substring(nl + 1).trim();
+                    mLyricTrans.setText(trans);
+                    mLyricTrans.setVisibility(trans.isEmpty() ? View.GONE : View.VISIBLE);
+                } else {
+                    mLyricMain.setText(next);
+                    mLyricTrans.setText("");
+                    mLyricTrans.setVisibility(View.GONE);
+                }
+                if (mLyricCol != null) {
+                    mLyricCol.animate().cancel();
+                    mLyricCol.setAlpha(0.35f);
+                    mLyricCol.setTranslationY(dp(4));
+                    mLyricCol.animate().alpha(1f).translationY(0f).setDuration(200).start();
+                }
+            } else {
+                mLyricMain.setText("");
+                mLyricTrans.setText("");
+                mLyricTrans.setVisibility(View.GONE);
+            }
+        }
+        if (mMode == 1 && mShown && !mExpanded && !mClosing && hadLyric != hasLyric) {
+            applyCollapsedParams();
+        }
+    }
+
     public void updateProgress(long positionMs, long durationMs) {
         if (mSeek != null) {
             mSeek.setFrac(durationMs > 0 ? positionMs / (float) durationMs : 0f);

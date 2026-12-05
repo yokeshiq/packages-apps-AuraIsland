@@ -49,6 +49,8 @@ public class IslandService extends Service {
     private String mNotifSender;
     private String mNotifText;
     private android.app.PendingIntent mNotifIntent;
+    private String mLyricPkg;
+    private String mLyricText;
     private int mNotifCount;
     private int mNotifDelta;
     private long mNotifDeltaUntilMs;
@@ -378,6 +380,23 @@ public class IslandService extends Service {
                 new android.content.ComponentName(this, IslandNotificationListener.class));
     } catch (Throwable ignored) {}
     IslandNotificationListener.setCallback(new IslandNotificationListener.Callback() {
+        @Override
+        public void onLyricUpdate(String pkg, String lyric) {
+            if (mDestroyed || mMain == null || pkg == null) return;
+            mMain.post(() -> {
+                if (lyric == null || lyric.isEmpty()) {
+                    if (pkg.equals(mLyricPkg)) {
+                        mLyricPkg = null;
+                        mLyricText = null;
+                        if (mView != null) mView.updateLyric(pkg, "");
+                    }
+                    return;
+                }
+                mLyricPkg = pkg;
+                mLyricText = lyric;
+                if (mView != null) mView.updateLyric(pkg, lyric);
+            });
+        }
         @Override
         public void onAppMessage(String pkg, String sender, String message,
                 android.app.PendingIntent contentIntent, int count) {
@@ -1148,6 +1167,11 @@ private IslandView createIslandView() {
                     return;
                 }
                 mView.showMedia(title, sub, thumb, playing.getPackageName(), isPlaying);
+                if (isPlaying && playing.getPackageName().equals(mLyricPkg) && mLyricText != null) {
+                    mView.updateLyric(mLyricPkg, mLyricText);
+                } else {
+                    mView.updateLyric(playing.getPackageName(), "");
+                }
                 long dur = 0;
                 try {
                     if (md != null) {

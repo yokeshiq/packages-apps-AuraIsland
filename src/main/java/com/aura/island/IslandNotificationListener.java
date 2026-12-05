@@ -20,6 +20,7 @@ public class IslandNotificationListener extends NotificationListenerService {
         void onAppMessage(String pkg, String sender, String message,
                 PendingIntent contentIntent, int count);
         void onAppMessageRemoved(String pkg, int remainingCount);
+        default void onLyricUpdate(String pkg, String lyric) {}
     }
 
     private static volatile Callback sCallback;
@@ -56,11 +57,22 @@ public class IslandNotificationListener extends NotificationListenerService {
 
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
-        if (sbn == null || sbn.isOngoing()) return;
+        if (sbn == null) return;
         final Notification n = sbn.getNotification();
-        if (n == null || (n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
+        if (n == null) return;
 
         final String pkg = sbn.getPackageName();
+        if (sbn.isOngoing()) {
+            final CharSequence ticker = n.tickerText;
+            if (!TextUtils.isEmpty(ticker)) {
+                final String lyric = ticker.toString().trim();
+                if (!lyric.isEmpty() && sCallback != null) {
+                    sCallback.onLyricUpdate(pkg, lyric);
+                }
+            }
+            return;
+        }
+        if ((n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
         android.util.Log.i("AuraIsland", "notif posted pkg=" + pkg + " allowed=" + isPackageAllowed(this, pkg));
         if (!isPackageAllowed(this, pkg)) return;
 
@@ -114,6 +126,10 @@ public class IslandNotificationListener extends NotificationListenerService {
     public void onNotificationRemoved(StatusBarNotification sbn) {
         if (sbn != null && sCallback != null) {
             final String pkg = sbn.getPackageName();
+            if (sbn.isOngoing()) {
+                sCallback.onLyricUpdate(pkg, "");
+                return;
+            }
             final int rem = countPackageMessages(pkg, null);
             sCallback.onAppMessageRemoved(pkg, rem);
         }

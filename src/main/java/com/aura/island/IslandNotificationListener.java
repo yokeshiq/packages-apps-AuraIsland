@@ -62,7 +62,9 @@ public class IslandNotificationListener extends NotificationListenerService {
         if (n == null) return;
 
         final String pkg = sbn.getPackageName();
-        if (sbn.isOngoing()) {
+        // 兼容魅族状态栏歌词标准协议 (FLAG_ALWAYS_SHOW_TICKER = 0x01000000) 与常驻歌词通知
+        final boolean isMeizuLyric = (n.flags & 0x01000000) != 0;
+        if (isMeizuLyric || sbn.isOngoing()) {
             final CharSequence ticker = n.tickerText;
             if (!TextUtils.isEmpty(ticker)) {
                 final String lyric = ticker.toString().trim();
@@ -70,7 +72,7 @@ public class IslandNotificationListener extends NotificationListenerService {
                     sCallback.onLyricUpdate(pkg, lyric);
                 }
             }
-            return;
+            if (isMeizuLyric || sbn.isOngoing()) return;
         }
         if ((n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
         android.util.Log.i("AuraIsland", "notif posted pkg=" + pkg + " allowed=" + isPackageAllowed(this, pkg));

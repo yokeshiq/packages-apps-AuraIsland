@@ -458,7 +458,8 @@ public class IslandView {
         };
         mCard = new LinearLayout(mContext) {
             private float mDownX, mDownY;
-            private int mSwipe; // 1: open application, -1: collapse
+            private boolean mDownOnHandle;
+            private int mSwipe; // 1: handle small window, -1: collapse, 2: horiz dismiss
 
             @Override
             public boolean dispatchTouchEvent(MotionEvent event) {
@@ -466,16 +467,26 @@ public class IslandView {
                 if (action == MotionEvent.ACTION_DOWN) {
                     mDownX = event.getX();
                     mDownY = event.getY();
+                    mDownOnHandle = mExpanded && mHandle != null
+                            && mHandle.getVisibility() == View.VISIBLE
+                            && mDownY >= getHeight() - dp(36);
                     mSwipe = 0;
                 } else if (action == MotionEvent.ACTION_MOVE && mSwipe == 0
-                        && mExpanded && !mAnimating && !mLaunching) {
+                        && !mAnimating && !mLaunching) {
                     final float dx = event.getX() - mDownX;
                     final float dy = event.getY() - mDownY;
-                    if (Math.abs(dy) > (SWIPE_UP_THRESHOLD_DP * mDensity)
+                    final float thresh = SWIPE_UP_THRESHOLD_DP * mDensity;
+                    if (Math.abs(dx) > thresh && Math.abs(dx) > Math.abs(dy) * 1.25f) {
+                        mSwipe = 2; // 左右滑动：清空当前灵动岛消息
+                    } else if (mExpanded && Math.abs(dy) > thresh
                             && Math.abs(dy) > Math.abs(dx) * 1.2f) {
-                        mSwipe = dy > 0 ? 1 : -1;
-                        // Cancel the pressed child, including transport buttons. A drag
-                        // must never execute their ACTION_UP playback command.
+                        if (dy > 0 && mDownOnHandle) {
+                            mSwipe = 1; // 下滑底部小白条：唤起小窗
+                        } else if (dy < 0) {
+                            mSwipe = -1; // 上滑展开卡片：收起
+                        }
+                    }
+                    if (mSwipe != 0) {
                         final MotionEvent cancel = MotionEvent.obtain(event);
                         cancel.setAction(MotionEvent.ACTION_CANCEL);
                         super.dispatchTouchEvent(cancel);
@@ -487,11 +498,13 @@ public class IslandView {
                         final int direction = mSwipe;
                         mSwipe = 0;
                         mHandler.removeCallbacks(mAutoCollapse);
-                        if (direction > 0 && mMode == 1) {
-                            openMediaApp(true);
-                        } else if (mMode == 4) {
-                            if (mTransportCb != null) mTransportCb.onDismissNotification();
+                        if (direction == 2) {
+                            if (mMode == 4 && mTransportCb != null) {
+                                mTransportCb.onDismissNotification();
+                            }
                             hideAnimated();
+                        } else if (direction == 1 && mMode == 1) {
+                            openMediaApp(true);
                         } else {
                             collapseAnimated();
                         }
@@ -767,7 +780,7 @@ public class IslandView {
                 return;
             }
             if (mExpanded) {
-                openMediaApp();
+                openMediaApp(false);
                 return;
             }
             if (mMode == 1 || mMode == 3) {

@@ -302,7 +302,7 @@ public class IslandService extends Service {
     }
 
     /** 轮询周期：媒体回调整链不可靠（ERROR 恢复等场景不触发），1s 轮询兜底。 */
-    private static final long POLL_MS = 1000;
+    private static final long POLL_MS = 500;
     private final Runnable mPoll = new Runnable() {
         @Override
         public void run() {
@@ -1175,27 +1175,36 @@ private IslandView createIslandView() {
                 final boolean lyricOn = getSwitch("aura_island_lyric") != 0;
                 if (!lyricOn || !isPlaying) {
                     mView.updateLyric(playing.getPackageName(), "");
-                } else if (playing.getPackageName().equals(mLyricPkg) && mLyricText != null) {
-                    mView.updateLyric(mLyricPkg, mLyricText);
-                } else if (mLyricEngine != null) {
-                    long durMs = 0;
-                    try {
-                        if (md != null) durMs = md.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION);
-                    } catch (Throwable ignored) {}
-                    long posMs = 0;
-                    if (ps != null) {
-                        posMs = ps.getPosition();
-                        if (ps.getState() == android.media.session.PlaybackState.STATE_PLAYING
-                                && ps.getLastPositionUpdateTime() > 0) {
-                            long delta = android.os.SystemClock.elapsedRealtime()
-                                    - ps.getLastPositionUpdateTime();
-                            if (delta > 0) {
-                                posMs += (long) (delta * ps.getPlaybackSpeed());
+                } else {
+                    String line = "";
+                    if (mLyricEngine != null) {
+                        long durMs = 0;
+                        try {
+                            if (md != null) durMs = md.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION);
+                        } catch (Throwable ignored) {}
+                        long posMs = 0;
+                        if (ps != null) {
+                            posMs = ps.getPosition();
+                            if (ps.getState() == android.media.session.PlaybackState.STATE_PLAYING
+                                    && ps.getLastPositionUpdateTime() > 0) {
+                                long delta = android.os.SystemClock.elapsedRealtime()
+                                        - ps.getLastPositionUpdateTime();
+                                if (delta > 0) {
+                                    posMs += (long) (delta * ps.getPlaybackSpeed());
+                                }
                             }
                         }
+                        line = mLyricEngine.getLine(title, sub, durMs, posMs);
                     }
-                    mView.updateLyric(playing.getPackageName(),
-                            mLyricEngine.getLine(title, sub, durMs, posMs));
+                    if (android.text.TextUtils.isEmpty(line)
+                            && playing.getPackageName().equals(mLyricPkg)
+                            && !android.text.TextUtils.isEmpty(mLyricText)) {
+                        final String notifLine = mLyricText.trim();
+                        if (!notifLine.equals(title) && !notifLine.equals(title + " - " + sub)) {
+                            line = notifLine;
+                        }
+                    }
+                    mView.updateLyric(playing.getPackageName(), line);
                 }
                 long dur = 0;
                 try {

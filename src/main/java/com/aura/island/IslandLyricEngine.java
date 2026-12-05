@@ -3,6 +3,7 @@ package com.aura.island;
 import android.content.Context;
 import android.os.Handler;
 import android.text.TextUtils;
+import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -25,6 +26,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public final class IslandLyricEngine {
+
+    private static final String TAG = "AuraLyric";
+    private static final String TRANS_SEP = "\n===AURA_TLYRIC===\n";
 
     public interface Listener {
         void onLyricReady(String key);
@@ -55,10 +59,9 @@ public final class IslandLyricEngine {
 
     private volatile String mCurrentKey = "";
     private volatile List<Line> mLines = Collections.emptyList();
-    private volatile boolean mLoading = false;
 
     public IslandLyricEngine(Context context, Handler main, Listener listener) {
-        mCacheDir = new File(context.getCacheDir(), "lyrics");
+        mCacheDir = new File(context.getCacheDir(), "lyrics_v2");
         if (!mCacheDir.exists()) mCacheDir.mkdirs();
         mMain = main;
         mListener = listener;
@@ -73,7 +76,6 @@ public final class IslandLyricEngine {
         mLines = Collections.emptyList();
     }
 
-    /** 根据当前歌曲信息与播放进度返回匹配歌词；首次切歌时自动后台抓词。 */
     public String getLine(String title, String artist, long durationMs, long positionMs) {
         if (TextUtils.isEmpty(title)) return "";
         final String cleanTitle = title.trim();
@@ -89,7 +91,7 @@ public final class IslandLyricEngine {
         final List<Line> list = mLines;
         if (list.isEmpty()) return "";
         int lo = 0, hi = list.size() - 1, ans = -1;
-        final long pos = Math.max(0, positionMs + 150);
+        final long pos = Math.max(0, positionMs + 200);
         while (lo <= hi) {
             int mid = (lo + hi) >>> 1;
             if (list.get(mid).timeMs <= pos) {
@@ -103,27 +105,83 @@ public final class IslandLyricEngine {
     }
 
     private void fetchAsync(String key, String title, String artist, long durationMs) {
-        if (mLoading) return;
-        mLoading = true;
         mExec.execute(() -> {
+            if (!key.equals(mCurrentKey)) return;
             try {
-                String rawLrc = readCache(key);
-                if (rawLrc == null) {
-                    rawLrc = fetchFromLrcLib(title, artist, durationMs);
-                    if (!TextUtils.isEmpty(rawLrc)) {
-                        writeCache(key, rawLrc);
+                String cached = readCache(key);
+                if (cached == null) {
+                    cached = fetchFromNetEase(title, artist, durationMs);
+                    if (TextUtils.isEmpty(cached)) {
+                        String fallback = fetchFromLrcLib(title, artist, durationMs);
+                        if (!TextUtils.isEmpty(fallback)) {
+                            cached = fallback;
+                        }
+                    }
+                    if (!TextUtils.isEmpty(cached)) {
+                        writeCache(key, cached);
                     }
                 }
                 if (!key.equals(mCurrentKey)) return;
-                mLines = TextUtils.isEmpty(rawLrc) ? Collections.emptyList() : parseLrc(rawLrc);
-                if (!mLines.isEmpty() && mListener != null) {
+                List<Line> parsed = TextUtils.isEmpty(cached)
+                        ? Collections.emptyList() : parseCombined(cached);
+                mLines = parsed;
+                Log.d(TAG, "loaded key=" + key + " lines=" + parsed.size());
+                if (!parsed.isEmpty() && mListener != null) {
                     mMain.post(() -> mListener.onLyricReady(key));
                 }
-            } catch (Throwable ignored) {
-            } finally {
-                mLoading = false;
+            } catch (Throwable t) {
+                Log.w(TAG, "fetch failed for " + key, t);
             }
         });
+    }
+
+    private String fetchFromNetEase(String title, String artist, long durationMs) {
+        try {
+            String q = artist.isEmpty() ? title : (title + " " + artist);
+            String searchUrl = "https://music.163.com/api/search/get/web?s="
+                    + URLEncoder.encode(q, "UTF-8") + "&type=1&offset=0&total=true&limit=5";
+            String body = httpGet(searchUrl, "https://music.163.com/");
+            if (body == null) return "";
+            JSONObject root = new JSONObject(body);
+            JSONObject result = root.optJSONObject("result");
+            if (result == null) return "";
+            JSONArray songs = result.optJSONArray("songs");
+            if (songs == null || songs.length() == 0) return "";
+
+            long bestId = songs.getJSONObject(0).optLong("id", 0);
+            if (durationMs > 1000) {
+                long bestDiff = Long.MAX_VALUE;
+                for (int i = 0; i < songs.length(); i++) {
+                    JSONObject s = songs.getJSONObject(i);
+                    long d = s.optLong("duration", 0);
+                    long diff = Math.abs(d - durationMs);
+                    if (d > 0 && diff < bestDiff) {
+                        bestDiff = diff;
+                        bestId = s.optLong("id", bestId);
+                    }
+                }
+            }
+            if (bestId <= 0) return "";
+
+            String lrcUrl = "https://music.163.com/api/song/lyric?id="
+                    + bestId + "&lv=1&kv=1&tv=-1";
+            String lrcBody = httpGet(lrcUrl, "https://music.163.com/");
+            if (lrcBody == null) return "";
+            JSONObject lrcRoot = new JSONObject(lrcBody);
+            JSONObject lrcObj = lrcRoot.optJSONObject("lrc");
+            String orig = lrcObj != null ? lrcObj.optString("lyric", "") : "";
+            if (orig.isEmpty() || !LRC_TAG.matcher(orig).find()) return "";
+
+            JSONObject tObj = lrcRoot.optJSONObject("tlyric");
+            String trans = tObj != null ? tObj.optString("lyric", "") : "";
+            if (!trans.isEmpty() && LRC_TAG.matcher(trans).find()) {
+                return orig + TRANS_SEP + trans;
+            }
+            return orig;
+        } catch (Throwable t) {
+            Log.w(TAG, "netease fetch failed", t);
+            return "";
+        }
     }
 
     private String fetchFromLrcLib(String title, String artist, long durationMs) {
@@ -136,16 +194,14 @@ public final class IslandLyricEngine {
             if (durationMs > 1000) {
                 sb.append("&duration=").append(durationMs / 1000);
             }
-            String body = httpGet(sb.toString());
+            String body = httpGet(sb.toString(), null);
             if (body != null) {
-                JSONObject obj = new JSONObject(body);
-                String synced = obj.optString("syncedLyrics", "");
+                String synced = new JSONObject(body).optString("syncedLyrics", "");
                 if (!synced.isEmpty()) return synced;
             }
-            // 精确匹配未命中时回退到搜索接口
             String q = artist.isEmpty() ? title : (title + " " + artist);
             String searchBody = httpGet("https://lrclib.net/api/search?q="
-                    + URLEncoder.encode(q, "UTF-8"));
+                    + URLEncoder.encode(q, "UTF-8"), null);
             if (searchBody != null) {
                 JSONArray arr = new JSONArray(searchBody);
                 for (int i = 0; i < arr.length(); i++) {
@@ -158,13 +214,17 @@ public final class IslandLyricEngine {
         return "";
     }
 
-    private String httpGet(String urlStr) {
+    private String httpGet(String urlStr, String referer) {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
-            conn.setConnectTimeout(4000);
-            conn.setReadTimeout(4000);
-            conn.setRequestProperty("User-Agent", "AuraIsland/1.0");
+            conn.setConnectTimeout(4500);
+            conn.setReadTimeout(4500);
+            conn.setRequestProperty("User-Agent",
+                    "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36");
+            if (referer != null) {
+                conn.setRequestProperty("Referer", referer);
+            }
             if (conn.getResponseCode() != 200) return null;
             try (BufferedReader br = new BufferedReader(
                     new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
@@ -180,7 +240,44 @@ public final class IslandLyricEngine {
         }
     }
 
-    private static List<Line> parseLrc(String raw) {
+    private static List<Line> parseCombined(String raw) {
+        int sepIdx = raw.indexOf(TRANS_SEP);
+        if (sepIdx < 0) {
+            return mergeSameTimestamp(parseRawLrc(raw));
+        }
+        List<Line> orig = mergeSameTimestamp(parseRawLrc(raw.substring(0, sepIdx)));
+        List<Line> trans = parseRawLrc(raw.substring(sepIdx + TRANS_SEP.length()));
+        if (trans.isEmpty()) return orig;
+        for (Line o : orig) {
+            if (o.text.contains("\n")) continue;
+            String best = findNearest(trans, o.timeMs);
+            if (!best.isEmpty() && !best.equals(o.text)) {
+                o.text = o.text + "\n" + best;
+            }
+        }
+        return orig;
+    }
+
+    private static String findNearest(List<Line> trans, long targetMs) {
+        int lo = 0, hi = trans.size() - 1;
+        while (lo < hi) {
+            int mid = (lo + hi) >>> 1;
+            if (trans.get(mid).timeMs < targetMs) lo = mid + 1;
+            else hi = mid;
+        }
+        String best = "";
+        long bestDiff = 350;
+        for (int i = Math.max(0, lo - 1); i <= Math.min(trans.size() - 1, lo + 1); i++) {
+            long diff = Math.abs(trans.get(i).timeMs - targetMs);
+            if (diff <= bestDiff) {
+                bestDiff = diff;
+                best = trans.get(i).text;
+            }
+        }
+        return best;
+    }
+
+    private static List<Line> parseRawLrc(String raw) {
         List<Line> temp = new ArrayList<>();
         for (String row : raw.split("\\r?\\n")) {
             Matcher m = LRC_TAG.matcher(row);
@@ -205,12 +302,15 @@ public final class IslandLyricEngine {
             for (long t : times) temp.add(new Line(t, text));
         }
         Collections.sort(temp);
-        // 合并相同时间戳的原词与翻译行
+        return temp;
+    }
+
+    private static List<Line> mergeSameTimestamp(List<Line> sorted) {
         List<Line> merged = new ArrayList<>();
-        for (Line cur : temp) {
-            if (!merged.isEmpty() && Math.abs(merged.get(merged.size() - 1).timeMs - cur.timeMs) <= 50) {
+        for (Line cur : sorted) {
+            if (!merged.isEmpty() && Math.abs(merged.get(merged.size() - 1).timeMs - cur.timeMs) <= 80) {
                 Line prev = merged.get(merged.size() - 1);
-                if (!prev.text.contains("\n")) {
+                if (!prev.text.contains("\n") && !prev.text.equals(cur.text)) {
                     prev.text = prev.text + "\n" + cur.text;
                 }
             } else {

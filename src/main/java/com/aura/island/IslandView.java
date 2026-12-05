@@ -81,6 +81,13 @@ public class IslandView {
             mPaint.setColor(0xFFDDDDDD);
         }
 
+        void setColor(int color) {
+            if (mPaint.getColor() != color) {
+                mPaint.setColor(color);
+                invalidate();
+            }
+        }
+
         /** 定时器驱动：完全不经过 Choreographer（避免 90Hz 空转）。 */
         private final Runnable mTick = new Runnable() {
             @Override
@@ -770,6 +777,44 @@ public class IslandView {
     }
 
     /** 收起态：媒体=[缩略图|空档|等化器]；充电=[标题|空档|电量]。 */
+    private int mAccentColor = 0xFFF2F2F2;
+
+    private static int extractAccentColor(android.graphics.drawable.Drawable d) {
+        try {
+            android.graphics.Bitmap bmp = null;
+            if (d instanceof android.graphics.drawable.BitmapDrawable) {
+                bmp = ((android.graphics.drawable.BitmapDrawable) d).getBitmap();
+            }
+            if (bmp == null || bmp.isRecycled()) return 0xFFF2F2F2;
+            int w = bmp.getWidth(), h = bmp.getHeight();
+            if (w <= 0 || h <= 0) return 0xFFF2F2F2;
+            long rSum = 0, gSum = 0, bSum = 0;
+            int count = 0;
+            int stepX = Math.max(1, w / 8), stepY = Math.max(1, h / 8);
+            for (int y = stepY / 2; y < h; y += stepY) {
+                for (int x = stepX / 2; x < w; x += stepX) {
+                    int c = bmp.getPixel(x, y);
+                    int r = Color.red(c), g = Color.green(c), b = Color.blue(c);
+                    if (r + g + b < 45) continue;
+                    rSum += r; gSum += g; bSum += b; count++;
+                }
+            }
+            if (count == 0) return 0xFFF2F2F2;
+            float[] hsv = new float[3];
+            Color.RGBToHSV((int) (rSum / count), (int) (gSum / count), (int) (bSum / count), hsv);
+            // 保持柔和淡彩、高明度，在纯黑胶囊上清晰且接近封面主色调
+            hsv[1] = Math.min(0.45f, Math.max(0.18f, hsv[1] * 0.75f));
+            hsv[2] = Math.max(0.93f, hsv[2]);
+            return Color.HSVToColor(hsv);
+        } catch (Throwable ignored) {
+            return 0xFFF2F2F2;
+        }
+    }
+
+    private static int withAlpha(int color, int alpha) {
+        return (color & 0x00FFFFFF) | ((alpha & 0xFF) << 24);
+    }
+
     private void applyCollapsedParams() {
         mCollapseAfterAnimation = false;
         mExpanded = false;
@@ -818,36 +863,46 @@ public class IslandView {
         final boolean lyricPill = media && mPlaying && !TextUtils.isEmpty(mLyricText);
         if (lyricPill) {
             final int screenW = mContext.getResources().getDisplayMetrics().widthPixels;
-            final int targetW = Math.min(Math.min(dp(244), screenW - dp(128)), mGeometry.window.width);
+            final int targetW = Math.min(Math.min(dp(258), screenW - dp(116)), mGeometry.window.width);
             cl.width = Math.max(pose.width, targetW);
             mHeader.setLayoutParams(new LinearLayout.LayoutParams(cl.width,
                     LinearLayout.LayoutParams.MATCH_PARENT));
-            final int sideW = Math.max(slots.left, (cl.width - slots.gap) / 2);
-            final int iconW = Math.min(dp(30), cl.height);
+            final int gapW = Math.min(slots.gap, dp(24));
+            final int sideW = Math.max(slots.left, (cl.width - gapW) / 2);
+            final int iconW = Math.min(dp(28), cl.height);
+            final int mainTint = mAccentColor;
+            final int subTint = withAlpha(mAccentColor, 0xBB);
+
             final LinearLayout.LayoutParams thumbLp = new LinearLayout.LayoutParams(iconW,
                     LinearLayout.LayoutParams.MATCH_PARENT);
             thumbLp.leftMargin = dp(6);
             mThumbIcon.setLayoutParams(thumbLp);
-            mThumbIcon.setPadding(dp(4), dp(4), dp(4), dp(4));
+            mThumbIcon.setPadding(dp(3), dp(3), dp(3), dp(3));
             mThumbIcon.setTranslationX(0);
 
             mTextCol.setVisibility(View.VISIBLE);
             final LinearLayout.LayoutParams textLp = new LinearLayout.LayoutParams(
-                    Math.max(dp(40), sideW - iconW - dp(10)),
+                    Math.max(dp(44), sideW - iconW - dp(10)),
                     LinearLayout.LayoutParams.MATCH_PARENT);
             textLp.leftMargin = dp(4);
             mTextCol.setLayoutParams(textLp);
             mTextCol.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
             mTitle.setText(mTitleBig != null ? mTitleBig.getText() : "");
-            mTitle.setTextSize(11f);
-            mTitle.setTextColor(Color.WHITE);
-            mTitle.setEllipsize(TextUtils.TruncateAt.END);
+            mTitle.setTextSize(10.5f);
+            mTitle.setTextColor(mainTint);
+            mTitle.setIncludeFontPadding(false);
+            mTitle.setEllipsize(null);
+            mTitle.setHorizontalFadingEdgeEnabled(true);
+            mTitle.setFadingEdgeLength(dp(10));
             mTitle.setGravity(Gravity.START);
             if (mArtist != null && mArtist.getText().length() > 0) {
                 mSub.setText(mArtist.getText());
-                mSub.setTextSize(9f);
-                mSub.setTextColor(0xFFB0B0B0);
-                mSub.setEllipsize(TextUtils.TruncateAt.END);
+                mSub.setTextSize(8.5f);
+                mSub.setTextColor(subTint);
+                mSub.setIncludeFontPadding(false);
+                mSub.setEllipsize(null);
+                mSub.setHorizontalFadingEdgeEnabled(true);
+                mSub.setFadingEdgeLength(dp(10));
                 mSub.setGravity(Gravity.START);
                 mSub.setVisibility(View.VISIBLE);
             } else {
@@ -855,22 +910,34 @@ public class IslandView {
             }
 
             mSpacer.setVisibility(View.VISIBLE);
-            mSpacer.setLayoutParams(new LinearLayout.LayoutParams(slots.gap,
+            mSpacer.setLayoutParams(new LinearLayout.LayoutParams(gapW,
                     LinearLayout.LayoutParams.MATCH_PARENT));
 
-            final int eqW = dp(20);
+            final int eqW = dp(18);
             mLyricCol.setVisibility(View.VISIBLE);
             final LinearLayout.LayoutParams lyricLp = new LinearLayout.LayoutParams(
-                    Math.max(dp(48), sideW - eqW - dp(12)),
+                    Math.max(dp(56), sideW - eqW - dp(10)),
                     LinearLayout.LayoutParams.MATCH_PARENT);
             lyricLp.rightMargin = dp(4);
             mLyricCol.setLayoutParams(lyricLp);
+            mLyricMain.setTextSize(10.5f);
+            mLyricMain.setTextColor(mainTint);
+            mLyricMain.setIncludeFontPadding(false);
+            mLyricMain.setHorizontalFadingEdgeEnabled(true);
+            mLyricMain.setFadingEdgeLength(dp(10));
+            mLyricTrans.setTextSize(8.5f);
+            mLyricTrans.setTextColor(subTint);
+            mLyricTrans.setIncludeFontPadding(false);
+            mLyricTrans.setEllipsize(null);
+            mLyricTrans.setHorizontalFadingEdgeEnabled(true);
+            mLyricTrans.setFadingEdgeLength(dp(10));
 
+            mEq.setColor(mainTint);
             mEq.setVisibility(View.VISIBLE);
             final LinearLayout.LayoutParams eqLp = new LinearLayout.LayoutParams(eqW,
-                    Math.min(dp(18), cl.height));
+                    Math.min(dp(16), cl.height));
             eqLp.gravity = Gravity.CENTER_VERTICAL;
-            eqLp.rightMargin = dp(8);
+            eqLp.rightMargin = dp(6);
             mEq.setLayoutParams(eqLp);
         } else {
             if (mLyricCol != null) mLyricCol.setVisibility(View.GONE);
@@ -885,6 +952,7 @@ public class IslandView {
             mSpacer.setVisibility(View.VISIBLE);
             mSpacer.setLayoutParams(new LinearLayout.LayoutParams(slots.gap,
                     LinearLayout.LayoutParams.MATCH_PARENT));
+            mEq.setColor(0xFFDDDDDD);
             mEq.setVisibility(media ? View.VISIBLE : View.GONE);
             final LinearLayout.LayoutParams eqLp = new LinearLayout.LayoutParams(slots.right,
                     Math.min(dp(24), cl.height));
@@ -1487,7 +1555,9 @@ public class IslandView {
         mArtist.setText(artist == null || artist.isEmpty() ? app : artist);
         mBtnPlay.setImageDrawable(new TransportIcon(playing
                 ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play));
+        mAccentColor = 0xFFF2F2F2;
         if (thumb != null) {
+            mAccentColor = extractAccentColor(thumb);
             mThumbIcon.setColorFilter(null); // 清除无图兜底残留的滤镜，防封面被染白
             mArt.setColorFilter(null);
             // 圆角按比例（短边的 20%）：缩略图屏幕上约 8px、展开封面约 48px
@@ -1631,8 +1701,11 @@ public class IslandView {
                 mLyricTrans.setVisibility(View.GONE);
             }
         }
-        if (mMode == 1 && mShown && !mExpanded && !mClosing && hadLyric != hasLyric) {
+        if (mMode == 1 && mShown && !mExpanded && !mClosing
+                && (hadLyric != hasLyric || (hasLyric && mLyricCol != null
+                        && mLyricCol.getVisibility() != View.VISIBLE))) {
             applyCollapsedParams();
+            relayout(false);
         }
     }
 

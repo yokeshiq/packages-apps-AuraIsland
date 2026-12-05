@@ -77,6 +77,10 @@ public final class IslandLyricEngine {
     }
 
     public String getLine(String title, String artist, long durationMs, long positionMs) {
+        return getLine(title, artist, durationMs, positionMs, 150);
+    }
+
+    public String getLine(String title, String artist, long durationMs, long positionMs, long offsetMs) {
         if (TextUtils.isEmpty(title)) return "";
         final String cleanTitle = title.trim();
         final String cleanArtist = artist == null ? "" : artist.trim();
@@ -91,7 +95,7 @@ public final class IslandLyricEngine {
         final List<Line> list = mLines;
         if (list.isEmpty()) return "";
         int lo = 0, hi = list.size() - 1, ans = -1;
-        final long pos = Math.max(0, positionMs + 200);
+        final long pos = Math.max(0, positionMs + offsetMs);
         while (lo <= hi) {
             int mid = (lo + hi) >>> 1;
             if (list.get(mid).timeMs <= pos) {

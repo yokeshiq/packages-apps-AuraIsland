@@ -302,7 +302,7 @@ public class IslandService extends Service {
     }
 
     /** 轮询周期：媒体回调整链不可靠（ERROR 恢复等场景不触发），1s 轮询兜底。 */
-    private static final long POLL_MS = 500;
+    private static final long POLL_MS = 200;
     private final Runnable mPoll = new Runnable() {
         @Override
         public void run() {
@@ -338,6 +338,7 @@ public class IslandService extends Service {
             if (getSwitch("aura_island_on") == 0) {
                 stopSelf();
             } else {
+                if (mView != null) mView.reloadLyricSettings();
                 updateSmsReceiver();
                 refresh();
             }
@@ -355,6 +356,18 @@ public class IslandService extends Service {
             Settings.Global.getUriFor("aura_island_notif"), false, mEnabledObserver);
         getContentResolver().registerContentObserver(
             Settings.Global.getUriFor("aura_island_lyric"), false, mEnabledObserver);
+    for (String k : new String[] {
+            "aura_island_lyric_dynamic_width",
+            "aura_island_lyric_max_width",
+            "aura_island_lyric_trans",
+            "aura_island_lyric_tint",
+            "aura_island_lyric_size",
+            "aura_island_lyric_offset",
+            "aura_island_lyric_marquee"
+    }) {
+        getContentResolver().registerContentObserver(
+                Settings.Global.getUriFor(k), false, mEnabledObserver);
+    }
     getContentResolver().registerContentObserver(
             Settings.Global.getUriFor("aura_island_notif_apps"), false, mEnabledObserver);
     mView = createIslandView();
@@ -1194,7 +1207,12 @@ private IslandView createIslandView() {
                                 }
                             }
                         }
-                        line = mLyricEngine.getLine(title, sub, durMs, posMs);
+                        int offsetMs = 150;
+                        try {
+                            offsetMs = android.provider.Settings.Global.getInt(
+                                    getContentResolver(), "aura_island_lyric_offset", 150);
+                        } catch (Throwable ignored) {}
+                        line = mLyricEngine.getLine(title, sub, durMs, posMs, offsetMs);
                     }
                     if (android.text.TextUtils.isEmpty(line)
                             && playing.getPackageName().equals(mLyricPkg)

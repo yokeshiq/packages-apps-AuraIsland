@@ -559,6 +559,7 @@ public class IslandView {
         mRightBox.addView(mRightText);
         mHeader.addView(mRightBox);
         mCard.addView(mHeader);
+        reloadLyricSettings();
 
         // ===== 展开态媒体卡片主体：[封面][信息列] =====
         mBody = new LinearLayout(mContext);
@@ -778,6 +779,98 @@ public class IslandView {
 
     /** 收起态：媒体=[缩略图|空档|等化器]；充电=[标题|空档|电量]。 */
     private int mAccentColor = 0xFFF2F2F2;
+    private boolean mLyricDynamicWidth = true;
+    private int mLyricMaxWidthDp = 260;
+    private boolean mLyricShowTrans = true;
+    private boolean mLyricTint = true;
+    private float mLyricTextSizeSp = 11f;
+    private boolean mLyricMarquee = false;
+    private ValueAnimator mLyricWidthAnim;
+
+    public void reloadLyricSettings() {
+        try {
+            final android.content.ContentResolver cr = mContext.getContentResolver();
+            mLyricDynamicWidth = android.provider.Settings.Global.getInt(
+                    cr, "aura_island_lyric_dynamic_width", 1) != 0;
+            mLyricMaxWidthDp = Math.max(180, Math.min(340,
+                    android.provider.Settings.Global.getInt(cr, "aura_island_lyric_max_width", 260)));
+            mLyricShowTrans = android.provider.Settings.Global.getInt(
+                    cr, "aura_island_lyric_trans", 1) != 0;
+            mLyricTint = android.provider.Settings.Global.getInt(
+                    cr, "aura_island_lyric_tint", 1) != 0;
+            mLyricTextSizeSp = Math.max(9f, Math.min(14f,
+                    android.provider.Settings.Global.getInt(cr, "aura_island_lyric_size", 11)));
+            mLyricMarquee = android.provider.Settings.Global.getInt(
+                    cr, "aura_island_lyric_marquee", 0) != 0;
+        } catch (Throwable ignored) {
+        }
+        if (mMode == 1 && mShown && !mExpanded && !mClosing) {
+            applyCollapsedParams();
+            relayout(false);
+        }
+    }
+
+    private int computeLyricPillWidth(IslandGeometry.Box pose, IslandGeometry.Slots slots) {
+        final int screenW = mContext.getResources().getDisplayMetrics().widthPixels;
+        final int maxW = Math.min(Math.min(dp(mLyricMaxWidthDp), screenW - dp(84)), mGeometry.window.width);
+        final int minW = Math.max(pose.width, dp(184));
+        if (!mLyricDynamicWidth) {
+            return Math.max(minW, maxW);
+        }
+        final int gapW = Math.min(slots.gap, dp(24));
+        float textW = 0f;
+        if (mLyricMain != null && mLyricMain.getText() != null) {
+            textW = Math.max(textW, mLyricMain.getPaint().measureText(mLyricMain.getText().toString()));
+        }
+        if (mLyricShowTrans && mLyricTrans != null
+                && mLyricTrans.getVisibility() == View.VISIBLE && mLyricTrans.getText() != null) {
+            textW = Math.max(textW, mLyricTrans.getPaint().measureText(mLyricTrans.getText().toString()));
+        }
+        // 右侧所需宽度 = 歌词宽度 + 波形(18dp) + 间距(14dp)，以挖孔为中心对称展宽
+        final int sideNeed = (int) Math.ceil(textW) + dp(32);
+        final int target = gapW + sideNeed * 2;
+        return Math.max(minW, Math.min(maxW, target));
+    }
+
+    private void animateLyricWidth() {
+        if (mCard == null || mHeader == null || mExpanded || mClosing || mMode != 1) return;
+        final IslandGeometry.Box pose = mGeometry.collapsed(false);
+        final IslandGeometry.Slots slots = mGeometry.slots(false);
+        final int targetW = computeLyricPillWidth(pose, slots);
+        final LayoutParams cl = (LayoutParams) mCard.getLayoutParams();
+        final int startW = cl.width > 0 ? cl.width : pose.width;
+        if (Math.abs(targetW - startW) < dp(3)) return;
+
+        if (mLyricWidthAnim != null) mLyricWidthAnim.cancel();
+        final int gapW = Math.min(slots.gap, dp(24));
+        final int iconW = Math.min(dp(28), cl.height);
+        final int eqW = dp(18);
+        final int centerX = pose.left + pose.width / 2;
+
+        mLyricWidthAnim = ValueAnimator.ofInt(startW, targetW);
+        mLyricWidthAnim.setDuration(200);
+        mLyricWidthAnim.setInterpolator(new android.view.animation.DecelerateInterpolator());
+        mLyricWidthAnim.addUpdateListener(anim -> {
+            if (mExpanded || mClosing || mMode != 1) return;
+            final int w = (int) anim.getAnimatedValue();
+            final int sideW = Math.max(slots.left, (w - gapW) / 2);
+            cl.width = w;
+            cl.leftMargin = Math.max(0, centerX - w / 2 - mGeometry.window.left);
+            mCard.setLayoutParams(cl);
+            final android.view.ViewGroup.LayoutParams hl = mHeader.getLayoutParams();
+            if (hl != null) {
+                hl.width = w;
+                mHeader.setLayoutParams(hl);
+            }
+            if (mTextCol != null && mTextCol.getLayoutParams() != null) {
+                mTextCol.getLayoutParams().width = Math.max(dp(44), sideW - iconW - dp(10));
+            }
+            if (mLyricCol != null && mLyricCol.getLayoutParams() != null) {
+                mLyricCol.getLayoutParams().width = Math.max(dp(48), sideW - eqW - dp(10));
+            }
+        });
+        mLyricWidthAnim.start();
+    }
 
     private static int extractAccentColor(android.graphics.drawable.Drawable d) {
         try {
@@ -862,16 +955,17 @@ public class IslandView {
         mThumbIcon.setTranslationX((mMode == 3 || mMode == 4) ? 0 : dp(3.5f));
         final boolean lyricPill = media && mPlaying && !TextUtils.isEmpty(mLyricText);
         if (lyricPill) {
-            final int screenW = mContext.getResources().getDisplayMetrics().widthPixels;
-            final int targetW = Math.min(Math.min(dp(258), screenW - dp(116)), mGeometry.window.width);
-            cl.width = Math.max(pose.width, targetW);
+            if (mLyricWidthAnim != null) mLyricWidthAnim.cancel();
+            final int mainTint = mLyricTint ? mAccentColor : Color.WHITE;
+            final int subTint = mLyricTint ? withAlpha(mAccentColor, 0xBB) : 0xFFB8B8B8;
+            mLyricMain.setTextSize(mLyricTextSizeSp);
+            mLyricTrans.setTextSize(Math.max(8f, mLyricTextSizeSp - 2f));
+            cl.width = computeLyricPillWidth(pose, slots);
             mHeader.setLayoutParams(new LinearLayout.LayoutParams(cl.width,
                     LinearLayout.LayoutParams.MATCH_PARENT));
             final int gapW = Math.min(slots.gap, dp(24));
             final int sideW = Math.max(slots.left, (cl.width - gapW) / 2);
             final int iconW = Math.min(dp(28), cl.height);
-            final int mainTint = mAccentColor;
-            final int subTint = withAlpha(mAccentColor, 0xBB);
 
             final LinearLayout.LayoutParams thumbLp = new LinearLayout.LayoutParams(iconW,
                     LinearLayout.LayoutParams.MATCH_PARENT);
@@ -920,13 +1014,16 @@ public class IslandView {
                     LinearLayout.LayoutParams.MATCH_PARENT);
             lyricLp.rightMargin = dp(4);
             mLyricCol.setLayoutParams(lyricLp);
-            mLyricMain.setTextSize(10.5f);
+            mLyricMain.setTextSize(mLyricTextSizeSp);
             mLyricMain.setTextColor(mainTint);
             mLyricMain.setIncludeFontPadding(false);
+            mLyricMain.setEllipsize(mLyricMarquee ? TextUtils.TruncateAt.MARQUEE : null);
+            mLyricMain.setSelected(mLyricMarquee);
             mLyricMain.setHorizontalFadingEdgeEnabled(true);
             mLyricMain.setFadingEdgeLength(dp(10));
-            mLyricTrans.setTextSize(8.5f);
+            mLyricTrans.setTextSize(Math.max(8f, mLyricTextSizeSp - 2f));
             mLyricTrans.setTextColor(subTint);
+            if (!mLyricShowTrans) mLyricTrans.setVisibility(View.GONE);
             mLyricTrans.setIncludeFontPadding(false);
             mLyricTrans.setEllipsize(null);
             mLyricTrans.setHorizontalFadingEdgeEnabled(true);
@@ -1681,7 +1778,7 @@ public class IslandView {
                 final int nl = next.indexOf('\n');
                 if (nl > 0) {
                     mLyricMain.setText(next.substring(0, nl).trim());
-                    final String trans = next.substring(nl + 1).trim();
+                    final String trans = mLyricShowTrans ? next.substring(nl + 1).trim() : "";
                     mLyricTrans.setText(trans);
                     mLyricTrans.setVisibility(trans.isEmpty() ? View.GONE : View.VISIBLE);
                 } else {
@@ -1691,9 +1788,9 @@ public class IslandView {
                 }
                 if (mLyricCol != null) {
                     mLyricCol.animate().cancel();
-                    mLyricCol.setAlpha(0.35f);
-                    mLyricCol.setTranslationY(dp(4));
-                    mLyricCol.animate().alpha(1f).translationY(0f).setDuration(200).start();
+                    mLyricCol.setAlpha(0.45f);
+                    mLyricCol.setTranslationY(dp(3));
+                    mLyricCol.animate().alpha(1f).translationY(0f).setDuration(130).start();
                 }
             } else {
                 mLyricMain.setText("");
@@ -1701,11 +1798,14 @@ public class IslandView {
                 mLyricTrans.setVisibility(View.GONE);
             }
         }
-        if (mMode == 1 && mShown && !mExpanded && !mClosing
-                && (hadLyric != hasLyric || (hasLyric && mLyricCol != null
-                        && mLyricCol.getVisibility() != View.VISIBLE))) {
-            applyCollapsedParams();
-            relayout(false);
+        if (mMode == 1 && mShown && !mExpanded && !mClosing) {
+            if (hadLyric != hasLyric || (hasLyric && mLyricCol != null
+                    && mLyricCol.getVisibility() != View.VISIBLE)) {
+                applyCollapsedParams();
+                relayout(false);
+            } else if (hasLyric && mLyricDynamicWidth) {
+                animateLyricWidth();
+            }
         }
     }
 

@@ -816,7 +816,7 @@ public class IslandView {
         final boolean lyricPill = media && mPlaying && !TextUtils.isEmpty(mLyricText);
         if (lyricPill) {
             final int screenW = mContext.getResources().getDisplayMetrics().widthPixels;
-            final int targetW = Math.min(dp(296), screenW - dp(92));
+            final int targetW = Math.min(Math.min(dp(244), screenW - dp(128)), mGeometry.window.width);
             cl.width = Math.max(pose.width, targetW);
             mHeader.setLayoutParams(new LinearLayout.LayoutParams(cl.width,
                     LinearLayout.LayoutParams.MATCH_PARENT));
@@ -1014,7 +1014,9 @@ public class IslandView {
         final LayoutParams cl = (LayoutParams) mCard.getLayoutParams();
         final IslandGeometry.Box pose = expanded ? mGeometry.expanded
                 : mGeometry.collapsed(mMode == 2);
-        cl.leftMargin = pose.left - mGeometry.window.left;
+        final int actualW = cl.width > 0 ? cl.width : pose.width;
+        final int centerX = pose.left + pose.width / 2;
+        cl.leftMargin = Math.max(0, centerX - actualW / 2 - mGeometry.window.left);
         cl.topMargin = pose.top - mGeometry.window.top;
         cl.gravity = Gravity.TOP | Gravity.LEFT;
         mCard.setLayoutParams(cl);

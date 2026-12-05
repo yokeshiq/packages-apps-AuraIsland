@@ -32,6 +32,8 @@
         </intent>
     </queries>
 
+        <uses-permission android:name="android.permission.INTERNET" />
+
     <application
         android:label="@string/island_app_name"
         android:allowBackup="false"

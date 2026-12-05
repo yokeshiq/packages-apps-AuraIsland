@@ -51,6 +51,7 @@ public class IslandService extends Service {
     private android.app.PendingIntent mNotifIntent;
     private String mLyricPkg;
     private String mLyricText;
+    private IslandLyricEngine mLyricEngine;
     private int mNotifCount;
     private int mNotifDelta;
     private long mNotifDeltaUntilMs;
@@ -324,6 +325,7 @@ public class IslandService extends Service {
     // 异步 Handler：主线程队列若残留 sync barrier（同步屏障），普通消息会被
     // 无限期挡住（表现为轮询/广播全停但绘制正常），异步消息不受影响。
     mMain = Handler.createAsync(Looper.getMainLooper());
+    mLyricEngine = new IslandLyricEngine(this, mMain, key -> refresh());
     mEnabledObserver = new android.database.ContentObserver(mMain) {
         @Override
         public void onChange(boolean selfChange, android.net.Uri uri) {
@@ -351,6 +353,8 @@ public class IslandService extends Service {
             Settings.Global.getUriFor(IslandCameraConfig.SETTING), false, mEnabledObserver);
     getContentResolver().registerContentObserver(
             Settings.Global.getUriFor("aura_island_notif"), false, mEnabledObserver);
+        getContentResolver().registerContentObserver(
+            Settings.Global.getUriFor("aura_island_lyric"), false, mEnabledObserver);
     getContentResolver().registerContentObserver(
             Settings.Global.getUriFor("aura_island_notif_apps"), false, mEnabledObserver);
     mView = createIslandView();
@@ -572,6 +576,7 @@ private IslandView createIslandView() {
             mSmsReceiverRegistered = false;
         }
         IslandNotificationListener.setCallback(null);
+        if (mLyricEngine != null) { mLyricEngine.shutdown(); mLyricEngine = null; }
         clearAppNotif();
         clearSmsCode();
         clearSessionCallbacks();
@@ -1167,10 +1172,19 @@ private IslandView createIslandView() {
                     return;
                 }
                 mView.showMedia(title, sub, thumb, playing.getPackageName(), isPlaying);
-                if (isPlaying && playing.getPackageName().equals(mLyricPkg) && mLyricText != null) {
-                    mView.updateLyric(mLyricPkg, mLyricText);
-                } else {
+                final boolean lyricOn = getSwitch("aura_island_lyric") != 0;
+                if (!lyricOn || !isPlaying) {
                     mView.updateLyric(playing.getPackageName(), "");
+                } else if (playing.getPackageName().equals(mLyricPkg) && mLyricText != null) {
+                    mView.updateLyric(mLyricPkg, mLyricText);
+                } else if (mLyricEngine != null) {
+                    long durMs = 0;
+                    try {
+                        if (md != null) durMs = md.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION);
+                    } catch (Throwable ignored) {}
+                    long posMs = ps == null ? 0 : ps.getPosition();
+                    mView.updateLyric(playing.getPackageName(),
+                            mLyricEngine.getLine(title, sub, durMs, posMs));
                 }
                 long dur = 0;
                 try {

@@ -138,21 +138,23 @@ public class IslandView {
         protected void onDraw(Canvas canvas) {
             final int w = getWidth();
             final int h = getHeight();
-            // 固定尺寸：柱宽 5px、柱间 4px，总宽 23px，在容器内水平居中
-            final float bw = 5f * getResources().getDisplayMetrics().density;
-            final float gap = 3f * getResources().getDisplayMetrics().density;
-            final float total = bw * 3 + gap * 2;
-            final float maxH = Math.min(h, 17f * getResources().getDisplayMetrics().density) * 0.95f;
+            // 细柱 5 线声波：柱宽 1.8dp、间距 1.8dp，总宽约 16.2dp，不遮挡左侧歌词
+            final float d = getResources().getDisplayMetrics().density;
+            final float bw = 1.8f * d;
+            final float gap = 1.8f * d;
+            final int count = 5;
+            final float total = bw * count + gap * (count - 1);
+            final float maxH = Math.min(h, 14f * d) * 0.95f;
             final float xBase = (w - total) / 2f;
-            for (int i = 0; i < 3; i++) {
-                float f = 0.15f + i * 0.05f;
+            final float[] baseWeights = {0.42f, 0.78f, 1.0f, 0.72f, 0.48f};
+            for (int i = 0; i < count; i++) {
+                float f = 0.22f * baseWeights[i];
                 if (mPlaying) {
-                    // 三柱各取 mStepF(0..1 连续往返) 的错相正弦：平滑无跳变
-                    final float ph = mStepF * (float) Math.PI;
-                    final float hv = 0.5f + 0.5f * (float) Math.sin(ph + i * 1.9f);
-                    f = 0.2f + 0.5f * hv;
+                    final float ph = mStepF * (float) Math.PI * 2f;
+                    final float hv = 0.5f + 0.5f * (float) Math.sin(ph + i * 1.25f);
+                    f = (0.24f + 0.76f * hv) * baseWeights[i];
                 }
-                final float bh = Math.max(bw, maxH * f);
+                final float bh = Math.max(bw * 1.3f, maxH * f);
                 final float x0 = xBase + i * (bw + gap);
                 mRect.set(x0, (h - bh) / 2f, x0 + bw, (h + bh) / 2f);
                 canvas.drawRoundRect(mRect, bw / 2f, bw / 2f, mPaint);
@@ -235,6 +237,7 @@ public class IslandView {
     private LinearLayout mLyricCol;
     private TextView mLyricMain;
     private TextView mLyricTrans;
+    private TextView mExpandedLyric;
     private String mLyricText = "";
     private ImageView mArt;
     private TextView mAppName;
@@ -469,7 +472,7 @@ public class IslandView {
                     mDownY = event.getY();
                     mDownOnHandle = mExpanded && mHandle != null
                             && mHandle.getVisibility() == View.VISIBLE
-                            && mDownY >= getHeight() - dp(36);
+                            && mDownY >= getHeight() - dp(56);
                     mSwipe = 0;
                 } else if (action == MotionEvent.ACTION_MOVE && mSwipe == 0
                         && !mAnimating && !mLaunching) {
@@ -478,13 +481,12 @@ public class IslandView {
                     final float thresh = SWIPE_UP_THRESHOLD_DP * mDensity;
                     if (Math.abs(dx) > thresh && Math.abs(dx) > Math.abs(dy) * 1.25f) {
                         mSwipe = 2; // 左右滑动：清空当前灵动岛消息
-                    } else if (mExpanded && Math.abs(dy) > thresh
+                    } else if (mExpanded && dy > dp(14) && mDownOnHandle
+                            && Math.abs(dy) > Math.abs(dx)) {
+                        mSwipe = 1; // 下滑底部小白条：唤起小窗
+                    } else if (mExpanded && dy < -thresh
                             && Math.abs(dy) > Math.abs(dx) * 1.2f) {
-                        if (dy > 0 && mDownOnHandle) {
-                            mSwipe = 1; // 下滑底部小白条：唤起小窗
-                        } else if (dy < 0) {
-                            mSwipe = -1; // 上滑展开卡片：收起
-                        }
+                        mSwipe = -1; // 上滑展开卡片：收起
                     }
                     if (mSwipe != 0) {
                         final MotionEvent cancel = MotionEvent.obtain(event);
@@ -581,7 +583,7 @@ public class IslandView {
         mBody.setVisibility(View.GONE);
 
         mArt = new ImageView(mContext);
-        LinearLayout.LayoutParams artLp = new LinearLayout.LayoutParams(dp(116), dp(116));
+        LinearLayout.LayoutParams artLp = new LinearLayout.LayoutParams(dp(92), dp(92));
         artLp.gravity = Gravity.CENTER_VERTICAL;
         mArt.setLayoutParams(artLp);
         mBody.addView(mArt);
@@ -604,7 +606,7 @@ public class IslandView {
         mSeek = new SeekView(mContext);
         LinearLayout.LayoutParams skLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(3));
-        skLp.topMargin = dp(10);
+        skLp.topMargin = dp(6);
         skLp.rightMargin = dp(4);
         mSeek.setLayoutParams(skLp);
         col.addView(mSeek);
@@ -612,8 +614,8 @@ public class IslandView {
         mTransport = new LinearLayout(mContext);
         mTransport.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams tpLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
-        tpLp.topMargin = dp(8);
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(40));
+        tpLp.topMargin = dp(4);
         mTransport.setLayoutParams(tpLp);
         mBtnPrev = makeBtn(android.R.drawable.ic_media_previous,
                 v -> {
@@ -742,6 +744,19 @@ public class IslandView {
         mCard.addView(mNotifBody, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
+        mExpandedLyric = makeText(11.5f, false, 0xFFE6E6E6);
+        mExpandedLyric.setSingleLine(false);
+        mExpandedLyric.setMaxLines(2);
+        mExpandedLyric.setGravity(Gravity.CENTER);
+        mExpandedLyric.setEllipsize(TextUtils.TruncateAt.END);
+        final LinearLayout.LayoutParams expLyricLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        expLyricLp.topMargin = dp(6);
+        expLyricLp.leftMargin = dp(6);
+        expLyricLp.rightMargin = dp(6);
+        mExpandedLyric.setVisibility(View.GONE);
+        mCard.addView(mExpandedLyric, expLyricLp);
+
         // A small grip at the bottom of the expanded music card.
         mHandle = new View(mContext);
         final GradientDrawable handleBg = new GradientDrawable();
@@ -753,6 +768,7 @@ public class IslandView {
         handleLp.gravity = Gravity.CENTER_HORIZONTAL;
         handleLp.topMargin = dp(7);
         mHandle.setVisibility(View.GONE);
+        if (mExpandedLyric != null) mExpandedLyric.setVisibility(View.GONE);
         mHandle.setOnClickListener(v -> {
             mHandler.removeCallbacks(mAutoCollapse);
             collapseAnimated();
@@ -801,6 +817,23 @@ public class IslandView {
     private ValueAnimator mLyricWidthAnim;
     private ValueAnimator mLyricMainScrollAnim;
     private ValueAnimator mLyricTransScrollAnim;
+    private long mLyricLineDurationMs = 3000L;
+
+    private void syncExpandedLyricView() {
+        if (mExpandedLyric == null) return;
+        final boolean show = mExpanded && mMode == 1 && !TextUtils.isEmpty(mLyricText);
+        if (show) {
+            final String[] parts = mLyricText.split("\n", 2);
+            final String display = (parts.length > 1 && mLyricShowTrans && !parts[1].trim().isEmpty())
+                    ? (parts[0].trim() + "\n" + parts[1].trim())
+                    : parts[0].trim();
+            mExpandedLyric.setText(display);
+            mExpandedLyric.setTextColor(mLyricTint ? mAccentColor : 0xFFEAEAEA);
+            mExpandedLyric.setVisibility(View.VISIBLE);
+        } else {
+            mExpandedLyric.setVisibility(View.GONE);
+        }
+    }
 
     private void startSmoothLyricScroll() {
         if (mLyricMain == null || mLyricCol == null || mExpanded || mClosing || mMode != 1) return;
@@ -834,7 +867,7 @@ public class IslandView {
         }
         tv.setGravity(Gravity.START);
         tv.scrollTo(0, 0);
-        final long durMs = Math.max(1200L, Math.min(4500L, (long) (overflow * 1000f / Math.max(1, dp(36)))));
+        final long durMs = Math.max(550L, Math.min(6000L, mLyricLineDurationMs - 320L));
         final ValueAnimator anim = ValueAnimator.ofInt(0, overflow);
         anim.setStartDelay(250);
         anim.setDuration(durMs);
@@ -1018,6 +1051,7 @@ public class IslandView {
             mLyricMain.setTextSize(mLyricTextSizeSp);
             mLyricTrans.setTextSize(Math.max(8f, mLyricTextSizeSp - 2f));
             cl.width = computeLyricPillWidth(pose, slots);
+            cl.height = Math.max(pose.height, dp(38));
             mHeader.setLayoutParams(new LinearLayout.LayoutParams(cl.width,
                     LinearLayout.LayoutParams.MATCH_PARENT));
             final int gapW = Math.min(slots.gap, dp(24));
@@ -1132,6 +1166,7 @@ public class IslandView {
     /** 展开态：仿控制中心媒体卡片（328×152dp）。 */
     private void applyExpandedParams() {
         mExpanded = true;
+        syncExpandedLyricView();
         resetCameraMorph();
         mHandle.setVisibility(View.VISIBLE);
         mBg.setColor(EXPANDED_BG);
@@ -1824,6 +1859,12 @@ public class IslandView {
 
     /** 更新播放进度（服务轮询调用）。 */
     public void updateLyric(String pkg, String lyric) {
+        updateLyric(pkg, lyric, 3000L);
+    }
+
+    public void updateLyric(String pkg, String lyric, long lineDurationMs) {
+        mLyricLineDurationMs = Math.max(800L, lineDurationMs);
+        mHandler.post(this::syncExpandedLyricView);
         if (pkg != null && mPkg != null && !pkg.equals(mPkg)) return;
         final String next = lyric == null ? "" : lyric.trim();
         if (next.equals(mLyricText)) return;

@@ -53,7 +53,7 @@ public final class IslandLyricEngine {
     private static final Pattern LRC_TAG =
             Pattern.compile("\\[(\\d{1,3}):(\\d{2})(?:\\.(\\d{1,3}))?\\]");
     private static final Pattern NOISE_BRACKETS =
-            Pattern.compile("\\s*[\\(\\[（【](?:[^\\)\\]）】]*(?:live|feat|ft\\.|remix|ver|version|edit|ost|主题曲|插曲|片尾曲|片头曲|伴奏|纯音乐|explicit|remaster)[^\\)\\]）】]*)[\\)\\]）】]", Pattern.CASE_INSENSITIVE);
+            Pattern.compile("\\s*[\\(\\[（【][^\\)\\]）】]*[\\)\\]）】]");
 
     private final File mCacheDir;
     private final Handler mMain;
@@ -62,9 +62,10 @@ public final class IslandLyricEngine {
 
     private volatile String mCurrentKey = "";
     private volatile List<Line> mLines = Collections.emptyList();
+    private volatile long mLastLineDurationMs = 3000L;
 
     public IslandLyricEngine(Context context, Handler main, Listener listener) {
-        mCacheDir = new File(context.getCacheDir(), "lyrics_v3");
+        mCacheDir = new File(context.getCacheDir(), "lyrics_v4");
         if (!mCacheDir.exists()) mCacheDir.mkdirs();
         mMain = main;
         mListener = listener;
@@ -77,6 +78,11 @@ public final class IslandLyricEngine {
     public void clear() {
         mCurrentKey = "";
         mLines = Collections.emptyList();
+        mLastLineDurationMs = 3000L;
+    }
+
+    public long getLastLineDurationMs() {
+        return mLastLineDurationMs;
     }
 
     public String getLine(String title, String artist, long durationMs, long positionMs) {
@@ -92,6 +98,7 @@ public final class IslandLyricEngine {
         if (!key.equals(mCurrentKey)) {
             mCurrentKey = key;
             mLines = Collections.emptyList();
+            mLastLineDurationMs = 3000L;
             fetchAsync(key, cleanTitle, cleanArtist, durationMs);
             return "";
         }
@@ -108,7 +115,14 @@ public final class IslandLyricEngine {
                 hi = mid - 1;
             }
         }
-        return ans >= 0 ? list.get(ans).text : "";
+        if (ans < 0) return "";
+        if (ans + 1 < list.size()) {
+            long diff = list.get(ans + 1).timeMs - list.get(ans).timeMs;
+            mLastLineDurationMs = Math.max(800L, Math.min(8000L, diff));
+        } else {
+            mLastLineDurationMs = 3500L;
+        }
+        return list.get(ans).text;
     }
 
     private static String sanitizeTitle(String title) {
@@ -120,9 +134,7 @@ public final class IslandLyricEngine {
 
     private static String sanitizeArtist(String artist) {
         if (TextUtils.isEmpty(artist)) return "";
-        // 音乐 App 常把 "歌手 - 专辑" 拼在 subtitle 里，只取第一段主歌手
-        String s = artist.split("\\s*[-–—/|、,]\\s*")[0].trim();
-        return s;
+        return artist.split("\\s*[-–—/|、,]\\s*")[0].trim();
     }
 
     private void fetchAsync(String key, String rawTitle, String rawArtist, long durationMs) {
@@ -134,19 +146,23 @@ public final class IslandLyricEngine {
                     final String title = sanitizeTitle(rawTitle);
                     final String artist = sanitizeArtist(rawArtist);
 
-                    // 1. 网易云主源（含原词 + 中文翻译）：先搜 歌名+歌手，未命中再纯歌名搜
+                    // 1. 网易云（含原词+翻译）
                     cached = fetchFromNetEase(title, artist, durationMs);
                     if (TextUtils.isEmpty(cached) && !artist.isEmpty()) {
                         cached = fetchFromNetEase(title, "", durationMs);
                     }
-                    // 2. 酷狗公开歌词源兜底（国内曲库极全、毫秒级响应）
+                    // 2. QQ 音乐（含原词+翻译，日韩/ACG/华语极全）
+                    if (TextUtils.isEmpty(cached)) {
+                        cached = fetchFromQQMusic(title, artist);
+                    }
+                    if (TextUtils.isEmpty(cached) && !artist.isEmpty()) {
+                        cached = fetchFromQQMusic(title, "");
+                    }
+                    // 3. 酷狗兜底
                     if (TextUtils.isEmpty(cached)) {
                         cached = fetchFromKuGou(title, artist, durationMs);
                     }
-                    if (TextUtils.isEmpty(cached) && !artist.isEmpty()) {
-                        cached = fetchFromKuGou(title, "", durationMs);
-                    }
-                    // 3. LRCLIB 国际源兜底
+                    // 4. LRCLIB 国际源兜底
                     if (TextUtils.isEmpty(cached)) {
                         cached = fetchFromLrcLib(title, artist, durationMs);
                     }
@@ -181,7 +197,6 @@ public final class IslandLyricEngine {
             JSONArray songs = result.optJSONArray("songs");
             if (songs == null || songs.length() == 0) return "";
 
-            // 优先按时长最接近的候选依次尝试，防止第一首是纯音乐/无歌词版
             List<Long> ids = new ArrayList<>();
             long bestId = songs.getJSONObject(0).optLong("id", 0);
             if (durationMs > 1000) {
@@ -222,6 +237,48 @@ public final class IslandLyricEngine {
             }
         } catch (Throwable t) {
             Log.w(TAG, "netease fetch failed", t);
+        }
+        return "";
+    }
+
+    private String fetchFromQQMusic(String title, String artist) {
+        try {
+            String q = artist.isEmpty() ? title : (title + " " + artist);
+            String searchUrl = "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?p=1&n=5&w="
+                    + URLEncoder.encode(q, "UTF-8") + "&format=json";
+            String body = httpGet(searchUrl, "https://y.qq.com/");
+            if (body == null) return "";
+            JSONObject data = new JSONObject(body).optJSONObject("data");
+            if (data == null) return "";
+            JSONObject song = data.optJSONObject("song");
+            if (song == null) return "";
+            JSONArray list = song.optJSONArray("list");
+            if (list == null || list.length() == 0) return "";
+
+            for (int i = 0; i < Math.min(3, list.length()); i++) {
+                String mid = list.getJSONObject(i).optString("songmid", "");
+                if (mid.isEmpty()) continue;
+                String lrcUrl = "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid="
+                        + URLEncoder.encode(mid, "UTF-8") + "&format=json&nobase64=0";
+                String lrcBody = httpGet(lrcUrl, "https://y.qq.com/");
+                if (lrcBody == null) continue;
+                JSONObject lrcRoot = new JSONObject(lrcBody);
+                String origB64 = lrcRoot.optString("lyric", "");
+                if (origB64.isEmpty()) continue;
+                String orig = new String(Base64.decode(origB64, Base64.DEFAULT), StandardCharsets.UTF_8);
+                if (!LRC_TAG.matcher(orig).find()) continue;
+
+                String transB64 = lrcRoot.optString("trans", "");
+                if (!transB64.isEmpty()) {
+                    String trans = new String(Base64.decode(transB64, Base64.DEFAULT), StandardCharsets.UTF_8);
+                    if (LRC_TAG.matcher(trans).find()) {
+                        return orig + TRANS_SEP + trans;
+                    }
+                }
+                return orig;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "qqmusic fetch failed", t);
         }
         return "";
     }
@@ -328,7 +385,7 @@ public final class IslandLyricEngine {
         for (Line o : orig) {
             if (o.text.contains("\n")) continue;
             String best = findNearest(trans, o.timeMs);
-            if (!best.isEmpty() && !best.equals(o.text)) {
+            if (!best.isEmpty() && !best.equals(o.text) && !best.equals("//")) {
                 o.text = o.text + "\n" + best;
             }
         }
@@ -343,7 +400,7 @@ public final class IslandLyricEngine {
             else hi = mid;
         }
         String best = "";
-        long bestDiff = 350;
+        long bestDiff = 1200; // 放宽容差至 1.2s，防止网易云/QQ音乐原词与翻译轨错位丢翻译
         for (int i = Math.max(0, lo - 1); i <= Math.min(trans.size() - 1, lo + 1); i++) {
             long diff = Math.abs(trans.get(i).timeMs - targetMs);
             if (diff <= bestDiff) {
@@ -375,7 +432,7 @@ public final class IslandLyricEngine {
             }
             if (times.isEmpty()) continue;
             String text = row.substring(lastEnd).trim();
-            if (text.isEmpty()) continue;
+            if (text.isEmpty() || text.equals("//")) continue;
             for (long t : times) temp.add(new Line(t, text));
         }
         Collections.sort(temp);

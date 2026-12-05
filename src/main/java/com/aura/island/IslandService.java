@@ -1222,7 +1222,8 @@ private IslandView createIslandView() {
                             line = notifLine;
                         }
                     }
-                    mView.updateLyric(playing.getPackageName(), line);
+                    long lineDur = mLyricEngine != null ? mLyricEngine.getLastLineDurationMs() : 3000L;
+                    mView.updateLyric(playing.getPackageName(), line, lineDur);
                 }
                 long dur = 0;
                 try {

@@ -479,11 +479,12 @@ public class IslandView {
                     final float dx = event.getX() - mDownX;
                     final float dy = event.getY() - mDownY;
                     final float thresh = SWIPE_UP_THRESHOLD_DP * mDensity;
-                    if (Math.abs(dx) > thresh && Math.abs(dx) > Math.abs(dy) * 1.25f) {
-                        mSwipe = 2; // 左右滑动：清空当前灵动岛消息
+                    final float hThresh = Math.min(thresh, dp(22));
+                    if (Math.abs(dx) > hThresh && Math.abs(dx) > Math.abs(dy) * 1.2f) {
+                        mSwipe = dx < 0 ? 3 : 2; // 3: 左滑(下一首/关闭), 2: 右滑(上一首/关闭)
                     } else if (mExpanded && dy > dp(14) && mDownOnHandle
                             && Math.abs(dy) > Math.abs(dx)) {
-                        mSwipe = 1; // 下滑底部小白条：唤起小窗
+                        mSwipe = 1; // 下滑底部小白条：全屏打开应用
                     } else if (mExpanded && dy < -thresh
                             && Math.abs(dy) > Math.abs(dx) * 1.2f) {
                         mSwipe = -1; // 上滑展开卡片：收起
@@ -500,13 +501,28 @@ public class IslandView {
                         final int direction = mSwipe;
                         mSwipe = 0;
                         mHandler.removeCallbacks(mAutoCollapse);
-                        if (direction == 2) {
-                            if (mMode == 4 && mTransportCb != null) {
-                                mTransportCb.onDismissNotification();
+                        if (direction == 2 || direction == 3) {
+                            if (mMode == 1 && mTransportCb != null) {
+                                if (direction == 3) {
+                                    mTransportCb.onNext();
+                                } else {
+                                    mTransportCb.onPrev();
+                                }
+                                final float nudge = direction == 3 ? -dp(8) : dp(8);
+                                mCard.animate().cancel();
+                                mCard.setTranslationX(nudge);
+                                mCard.animate().translationX(0f).setDuration(180).start();
+                                if (mExpanded) {
+                                    mHandler.postDelayed(mAutoCollapse, 15000);
+                                }
+                            } else {
+                                if (mMode == 4 && mTransportCb != null) {
+                                    mTransportCb.onDismissNotification();
+                                }
+                                hideAnimated();
                             }
-                            hideAnimated();
                         } else if (direction == 1 && mMode == 1) {
-                            openMediaApp(true);
+                            openMediaApp(false);
                         } else {
                             collapseAnimated();
                         }
@@ -796,7 +812,7 @@ public class IslandView {
                 return;
             }
             if (mExpanded) {
-                openMediaApp(false);
+                openMediaApp(true);
                 return;
             }
             if (mMode == 1 || mMode == 3) {
@@ -814,6 +830,20 @@ public class IslandView {
     private boolean mLyricTint = true;
     private float mLyricTextSizeSp = 11f;
     private boolean mLyricMarquee = false;
+    private int mLyricTransGravity = 1; // 0: START, 1: CENTER_HORIZONTAL, 2: END
+    private int mLyricTransOffsetXDp = 0;
+
+    private int resolveTransGravity() {
+        if (mLyricTransGravity == 0) return Gravity.START;
+        if (mLyricTransGravity == 2) return Gravity.END;
+        return Gravity.CENTER_HORIZONTAL;
+    }
+
+    private void applyTransPosition() {
+        if (mLyricTrans == null) return;
+        mLyricTrans.setGravity(resolveTransGravity());
+        mLyricTrans.setTranslationX(dp(mLyricTransOffsetXDp));
+    }
     private ValueAnimator mLyricWidthAnim;
     private ValueAnimator mLyricMainScrollAnim;
     private ValueAnimator mLyricTransScrollAnim;
@@ -861,7 +891,7 @@ public class IslandView {
         final float textW = tv.getPaint().measureText(tv.getText().toString());
         final int overflow = (int) Math.ceil(textW) - availW + dp(4);
         if (overflow <= dp(2)) {
-            tv.setGravity(Gravity.END);
+            tv.setGravity(tv == mLyricTrans ? resolveTransGravity() : Gravity.END);
             tv.scrollTo(0, 0);
             return null;
         }
@@ -892,6 +922,11 @@ public class IslandView {
                     android.provider.Settings.Global.getInt(cr, "aura_island_lyric_size", 11)));
             mLyricMarquee = android.provider.Settings.Global.getInt(
                     cr, "aura_island_lyric_marquee", 0) != 0;
+            mLyricTransGravity = Math.max(0, Math.min(2,
+                    android.provider.Settings.Global.getInt(cr, "aura_island_lyric_trans_gravity", 1)));
+            mLyricTransOffsetXDp = Math.max(-40, Math.min(40,
+                    android.provider.Settings.Global.getInt(cr, "aura_island_lyric_trans_offset_x", 0)));
+            applyTransPosition();
         } catch (Throwable ignored) {
         }
         if (mMode == 1 && mShown && !mExpanded && !mClosing) {
@@ -1050,6 +1085,7 @@ public class IslandView {
             final int subTint = mLyricTint ? withAlpha(mAccentColor, 0xBB) : 0xFFB8B8B8;
             mLyricMain.setTextSize(mLyricTextSizeSp);
             mLyricTrans.setTextSize(Math.max(8f, mLyricTextSizeSp - 2f));
+            applyTransPosition();
             cl.width = computeLyricPillWidth(pose, slots);
             cl.height = Math.max(pose.height, dp(38));
             mHeader.setLayoutParams(new LinearLayout.LayoutParams(cl.width,

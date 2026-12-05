@@ -65,6 +65,9 @@ public class IslandNotificationListener extends NotificationListenerService {
         // 兼容魅族状态栏歌词标准协议 (FLAG_ALWAYS_SHOW_TICKER = 0x01000000) 与常驻歌词通知
         final boolean isMeizuLyric = (n.flags & 0x01000000) != 0;
         if (isMeizuLyric || sbn.isOngoing()) {
+            if (!isLyricAppAllowed(this, pkg)) {
+                if (isMeizuLyric || sbn.isOngoing()) return;
+            }
             final CharSequence ticker = n.tickerText;
             if (!TextUtils.isEmpty(ticker)) {
                 final String lyric = ticker.toString().trim();
@@ -176,5 +179,16 @@ public class IslandNotificationListener extends NotificationListenerService {
 
     private static String charSeq(CharSequence cs) {
         return cs == null ? "" : cs.toString().trim();
+    }
+
+    public static boolean isLyricAppAllowed(android.content.Context context, String pkg) {
+        if (context == null || pkg == null || pkg.isEmpty()) return false;
+        final String raw = Settings.Global.getString(
+                context.getContentResolver(), "aura_island_lyric_apps");
+        if (raw == null || raw.trim().isEmpty()) return false;
+        for (String item : raw.split(",")) {
+            if (pkg.equals(item.trim())) return true;
+        }
+        return false;
     }
 }

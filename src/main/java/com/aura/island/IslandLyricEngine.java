@@ -89,6 +89,10 @@ public final class IslandLyricEngine {
         return getLine(title, artist, durationMs, positionMs, 150);
     }
 
+    public boolean hasLyrics() {
+        return mLines != null && !mLines.isEmpty();
+    }
+
     public String getLine(String title, String artist, long durationMs, long positionMs, long offsetMs) {
         if (TextUtils.isEmpty(title)) return "";
         final String cleanTitle = title.trim();
@@ -400,8 +404,8 @@ public final class IslandLyricEngine {
             else hi = mid;
         }
         String best = "";
-        long bestDiff = 1200; // 放宽容差至 1.2s，防止网易云/QQ音乐原词与翻译轨错位丢翻译
-        for (int i = Math.max(0, lo - 1); i <= Math.min(trans.size() - 1, lo + 1); i++) {
+        long bestDiff = 1800; // 放宽容差至 1.8s 并扩大邻域，防止切句时原词与翻译轨错位丢翻译
+        for (int i = Math.max(0, lo - 2); i <= Math.min(trans.size() - 1, lo + 2); i++) {
             long diff = Math.abs(trans.get(i).timeMs - targetMs);
             if (diff <= bestDiff) {
                 bestDiff = diff;

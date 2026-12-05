@@ -363,7 +363,10 @@ public class IslandService extends Service {
             "aura_island_lyric_tint",
             "aura_island_lyric_size",
             "aura_island_lyric_offset",
-            "aura_island_lyric_marquee"
+            "aura_island_lyric_marquee",
+            "aura_island_lyric_trans_gravity",
+            "aura_island_lyric_trans_offset_x",
+            "aura_island_lyric_apps"
     }) {
         getContentResolver().registerContentObserver(
                 Settings.Global.getUriFor(k), false, mEnabledObserver);
@@ -401,17 +404,25 @@ public class IslandService extends Service {
         public void onLyricUpdate(String pkg, String lyric) {
             if (mDestroyed || mMain == null || pkg == null) return;
             mMain.post(() -> {
+                if (!IslandNotificationListener.isLyricAppAllowed(IslandService.this, pkg)) {
+                    return;
+                }
                 if (lyric == null || lyric.isEmpty()) {
                     if (pkg.equals(mLyricPkg)) {
                         mLyricPkg = null;
                         mLyricText = null;
-                        if (mView != null) mView.updateLyric(pkg, "");
+                        if (mView != null && (mLyricEngine == null || !mLyricEngine.hasLyrics())) {
+                            mView.updateLyric(pkg, "");
+                        }
                     }
                     return;
                 }
                 mLyricPkg = pkg;
                 mLyricText = lyric;
-                if (mView != null) mView.updateLyric(pkg, lyric);
+                // 若引擎已加载双语歌词，绝不用单行通知 Ticker 覆盖，防止切句丢翻译
+                if (mView != null && (mLyricEngine == null || !mLyricEngine.hasLyrics())) {
+                    mView.updateLyric(pkg, lyric);
+                }
             });
         }
         @Override
@@ -1185,7 +1196,8 @@ private IslandView createIslandView() {
                     return;
                 }
                 mView.showMedia(title, sub, thumb, playing.getPackageName(), isPlaying);
-                final boolean lyricOn = getSwitch("aura_island_lyric") != 0;
+                final boolean lyricOn = getSwitch("aura_island_lyric") != 0
+                        && IslandNotificationListener.isLyricAppAllowed(this, playing.getPackageName());
                 if (!lyricOn || !isPlaying) {
                     mView.updateLyric(playing.getPackageName(), "");
                 } else {
@@ -1215,6 +1227,7 @@ private IslandView createIslandView() {
                         line = mLyricEngine.getLine(title, sub, durMs, posMs, offsetMs);
                     }
                     if (android.text.TextUtils.isEmpty(line)
+                            && (mLyricEngine == null || !mLyricEngine.hasLyrics())
                             && playing.getPackageName().equals(mLyricPkg)
                             && !android.text.TextUtils.isEmpty(mLyricText)) {
                         final String notifLine = mLyricText.trim();

@@ -1182,7 +1182,18 @@ private IslandView createIslandView() {
                     try {
                         if (md != null) durMs = md.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION);
                     } catch (Throwable ignored) {}
-                    long posMs = ps == null ? 0 : ps.getPosition();
+                    long posMs = 0;
+                    if (ps != null) {
+                        posMs = ps.getPosition();
+                        if (ps.getState() == android.media.session.PlaybackState.STATE_PLAYING
+                                && ps.getLastPositionUpdateTime() > 0) {
+                            long delta = android.os.SystemClock.elapsedRealtime()
+                                    - ps.getLastPositionUpdateTime();
+                            if (delta > 0) {
+                                posMs += (long) (delta * ps.getPlaybackSpeed());
+                            }
+                        }
+                    }
                     mView.updateLyric(playing.getPackageName(),
                             mLyricEngine.getLine(title, sub, durMs, posMs));
                 }

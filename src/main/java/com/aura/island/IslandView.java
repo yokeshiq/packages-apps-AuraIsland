@@ -536,8 +536,10 @@ public class IslandView {
         mLyricTrans.setEllipsize(TextUtils.TruncateAt.END);
         mLyricTrans.setGravity(Gravity.END);
         mLyricTrans.setVisibility(View.GONE);
-        mLyricCol.addView(mLyricMain);
-        mLyricCol.addView(mLyricTrans);
+        mLyricCol.addView(mLyricMain, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        mLyricCol.addView(mLyricTrans, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         mHeader.addView(mLyricCol);
 
         mEq = new EqView(mContext);

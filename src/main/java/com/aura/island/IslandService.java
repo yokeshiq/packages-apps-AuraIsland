@@ -68,6 +68,21 @@ public class IslandService extends Service {
         final String pkg = mNotifPkg;
         clearAppNotif();
         if (mView != null) mView.hideAnimated();
+        if (pkg != null && android.os.SystemProperties.getBoolean("ro.aura.small_window", true)) {
+            try {
+                final Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
+                if (launch != null && launch.getComponent() != null) {
+                    final Intent mini = new Intent("org.rising.intent.START_MINI_WINDOW");
+                    mini.putExtra("packageName", pkg);
+                    mini.putExtra("activityName", launch.getComponent().getClassName());
+                    mini.putExtra("userId", android.os.UserHandle.myUserId());
+                    mini.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
+                    sendBroadcast(mini);
+                    return;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
         if (pi != null) {
             try {
                 final android.app.ActivityOptions opts = android.app.ActivityOptions.makeBasic();

@@ -786,6 +786,50 @@ public class IslandView {
     private float mLyricTextSizeSp = 11f;
     private boolean mLyricMarquee = false;
     private ValueAnimator mLyricWidthAnim;
+    private ValueAnimator mLyricMainScrollAnim;
+    private ValueAnimator mLyricTransScrollAnim;
+
+    private void startSmoothLyricScroll() {
+        if (mLyricMain == null || mLyricCol == null || mExpanded || mClosing || mMode != 1) return;
+        if (mLyricMainScrollAnim != null) { mLyricMainScrollAnim.cancel(); mLyricMainScrollAnim = null; }
+        if (mLyricTransScrollAnim != null) { mLyricTransScrollAnim.cancel(); mLyricTransScrollAnim = null; }
+        mLyricMain.scrollTo(0, 0);
+        if (mLyricTrans != null) mLyricTrans.scrollTo(0, 0);
+        if (mLyricMarquee) return; // 用户手动开启原生跑马灯时交由系统处理
+
+        final IslandGeometry.Box pose = mGeometry.collapsed(false);
+        final IslandGeometry.Slots slots = mGeometry.slots(false);
+        final int targetW = computeLyricPillWidth(pose, slots);
+        final int gapW = Math.min(slots.gap, dp(24));
+        final int sideW = Math.max(slots.left, (targetW - gapW) / 2);
+        final int availW = Math.max(dp(48), sideW - dp(18) - dp(10));
+
+        mLyricMainScrollAnim = scheduleLineScroll(mLyricMain, availW);
+        if (mLyricTrans != null && mLyricTrans.getVisibility() == View.VISIBLE) {
+            mLyricTransScrollAnim = scheduleLineScroll(mLyricTrans, availW);
+        }
+    }
+
+    private ValueAnimator scheduleLineScroll(final TextView tv, final int availW) {
+        if (tv == null || tv.getText() == null || tv.getText().length() == 0) return null;
+        final float textW = tv.getPaint().measureText(tv.getText().toString());
+        final int overflow = (int) Math.ceil(textW) - availW + dp(4);
+        if (overflow <= dp(2)) {
+            tv.setGravity(Gravity.END);
+            tv.scrollTo(0, 0);
+            return null;
+        }
+        tv.setGravity(Gravity.START);
+        tv.scrollTo(0, 0);
+        final long durMs = Math.max(1200L, Math.min(4500L, (long) (overflow * 1000f / Math.max(1, dp(36)))));
+        final ValueAnimator anim = ValueAnimator.ofInt(0, overflow);
+        anim.setStartDelay(250);
+        anim.setDuration(durMs);
+        anim.setInterpolator(new android.view.animation.LinearInterpolator());
+        anim.addUpdateListener(a -> tv.scrollTo((int) a.getAnimatedValue(), 0));
+        anim.start();
+        return anim;
+    }
 
     public void reloadLyricSettings() {
         try {
@@ -1805,6 +1849,9 @@ public class IslandView {
                 relayout(false);
             } else if (hasLyric && mLyricDynamicWidth) {
                 animateLyricWidth();
+            }
+            if (hasLyric) {
+                startSmoothLyricScroll();
             }
         }
     }

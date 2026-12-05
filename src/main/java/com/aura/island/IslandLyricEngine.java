@@ -3,6 +3,7 @@ package com.aura.island;
 import android.content.Context;
 import android.os.Handler;
 import android.text.TextUtils;
+import android.util.Base64;
 import android.util.Log;
 
 import org.json.JSONArray;
@@ -51,6 +52,8 @@ public final class IslandLyricEngine {
 
     private static final Pattern LRC_TAG =
             Pattern.compile("\\[(\\d{1,3}):(\\d{2})(?:\\.(\\d{1,3}))?\\]");
+    private static final Pattern NOISE_BRACKETS =
+            Pattern.compile("\\s*[\\(\\[（【](?:[^\\)\\]）】]*(?:live|feat|ft\\.|remix|ver|version|edit|ost|主题曲|插曲|片尾曲|片头曲|伴奏|纯音乐|explicit|remaster)[^\\)\\]）】]*)[\\)\\]）】]", Pattern.CASE_INSENSITIVE);
 
     private final File mCacheDir;
     private final Handler mMain;
@@ -61,7 +64,7 @@ public final class IslandLyricEngine {
     private volatile List<Line> mLines = Collections.emptyList();
 
     public IslandLyricEngine(Context context, Handler main, Listener listener) {
-        mCacheDir = new File(context.getCacheDir(), "lyrics_v2");
+        mCacheDir = new File(context.getCacheDir(), "lyrics_v3");
         if (!mCacheDir.exists()) mCacheDir.mkdirs();
         mMain = main;
         mListener = listener;
@@ -108,18 +111,44 @@ public final class IslandLyricEngine {
         return ans >= 0 ? list.get(ans).text : "";
     }
 
-    private void fetchAsync(String key, String title, String artist, long durationMs) {
+    private static String sanitizeTitle(String title) {
+        String s = NOISE_BRACKETS.matcher(title).replaceAll("").trim();
+        int featIdx = s.toLowerCase().indexOf(" feat.");
+        if (featIdx > 0) s = s.substring(0, featIdx).trim();
+        return s.isEmpty() ? title.trim() : s;
+    }
+
+    private static String sanitizeArtist(String artist) {
+        if (TextUtils.isEmpty(artist)) return "";
+        // 音乐 App 常把 "歌手 - 专辑" 拼在 subtitle 里，只取第一段主歌手
+        String s = artist.split("\\s*[-–—/|、,]\\s*")[0].trim();
+        return s;
+    }
+
+    private void fetchAsync(String key, String rawTitle, String rawArtist, long durationMs) {
         mExec.execute(() -> {
             if (!key.equals(mCurrentKey)) return;
             try {
                 String cached = readCache(key);
                 if (cached == null) {
+                    final String title = sanitizeTitle(rawTitle);
+                    final String artist = sanitizeArtist(rawArtist);
+
+                    // 1. 网易云主源（含原词 + 中文翻译）：先搜 歌名+歌手，未命中再纯歌名搜
                     cached = fetchFromNetEase(title, artist, durationMs);
+                    if (TextUtils.isEmpty(cached) && !artist.isEmpty()) {
+                        cached = fetchFromNetEase(title, "", durationMs);
+                    }
+                    // 2. 酷狗公开歌词源兜底（国内曲库极全、毫秒级响应）
                     if (TextUtils.isEmpty(cached)) {
-                        String fallback = fetchFromLrcLib(title, artist, durationMs);
-                        if (!TextUtils.isEmpty(fallback)) {
-                            cached = fallback;
-                        }
+                        cached = fetchFromKuGou(title, artist, durationMs);
+                    }
+                    if (TextUtils.isEmpty(cached) && !artist.isEmpty()) {
+                        cached = fetchFromKuGou(title, "", durationMs);
+                    }
+                    // 3. LRCLIB 国际源兜底
+                    if (TextUtils.isEmpty(cached)) {
+                        cached = fetchFromLrcLib(title, artist, durationMs);
                     }
                     if (!TextUtils.isEmpty(cached)) {
                         writeCache(key, cached);
@@ -143,7 +172,7 @@ public final class IslandLyricEngine {
         try {
             String q = artist.isEmpty() ? title : (title + " " + artist);
             String searchUrl = "https://music.163.com/api/search/get/web?s="
-                    + URLEncoder.encode(q, "UTF-8") + "&type=1&offset=0&total=true&limit=5";
+                    + URLEncoder.encode(q, "UTF-8") + "&type=1&offset=0&total=true&limit=6";
             String body = httpGet(searchUrl, "https://music.163.com/");
             if (body == null) return "";
             JSONObject root = new JSONObject(body);
@@ -152,40 +181,84 @@ public final class IslandLyricEngine {
             JSONArray songs = result.optJSONArray("songs");
             if (songs == null || songs.length() == 0) return "";
 
+            // 优先按时长最接近的候选依次尝试，防止第一首是纯音乐/无歌词版
+            List<Long> ids = new ArrayList<>();
             long bestId = songs.getJSONObject(0).optLong("id", 0);
             if (durationMs > 1000) {
                 long bestDiff = Long.MAX_VALUE;
                 for (int i = 0; i < songs.length(); i++) {
                     JSONObject s = songs.getJSONObject(i);
+                    long id = s.optLong("id", 0);
                     long d = s.optLong("duration", 0);
                     long diff = Math.abs(d - durationMs);
-                    if (d > 0 && diff < bestDiff) {
+                    if (id > 0 && d > 0 && diff < bestDiff) {
                         bestDiff = diff;
-                        bestId = s.optLong("id", bestId);
+                        bestId = id;
                     }
                 }
             }
-            if (bestId <= 0) return "";
-
-            String lrcUrl = "https://music.163.com/api/song/lyric?id="
-                    + bestId + "&lv=1&kv=1&tv=-1";
-            String lrcBody = httpGet(lrcUrl, "https://music.163.com/");
-            if (lrcBody == null) return "";
-            JSONObject lrcRoot = new JSONObject(lrcBody);
-            JSONObject lrcObj = lrcRoot.optJSONObject("lrc");
-            String orig = lrcObj != null ? lrcObj.optString("lyric", "") : "";
-            if (orig.isEmpty() || !LRC_TAG.matcher(orig).find()) return "";
-
-            JSONObject tObj = lrcRoot.optJSONObject("tlyric");
-            String trans = tObj != null ? tObj.optString("lyric", "") : "";
-            if (!trans.isEmpty() && LRC_TAG.matcher(trans).find()) {
-                return orig + TRANS_SEP + trans;
+            if (bestId > 0) ids.add(bestId);
+            for (int i = 0; i < Math.min(3, songs.length()); i++) {
+                long id = songs.getJSONObject(i).optLong("id", 0);
+                if (id > 0 && !ids.contains(id)) ids.add(id);
             }
-            return orig;
+
+            for (long id : ids) {
+                String lrcUrl = "https://music.163.com/api/song/lyric?id="
+                        + id + "&lv=1&kv=1&tv=-1";
+                String lrcBody = httpGet(lrcUrl, "https://music.163.com/");
+                if (lrcBody == null) continue;
+                JSONObject lrcRoot = new JSONObject(lrcBody);
+                JSONObject lrcObj = lrcRoot.optJSONObject("lrc");
+                String orig = lrcObj != null ? lrcObj.optString("lyric", "") : "";
+                if (orig.isEmpty() || !LRC_TAG.matcher(orig).find()) continue;
+
+                JSONObject tObj = lrcRoot.optJSONObject("tlyric");
+                String trans = tObj != null ? tObj.optString("lyric", "") : "";
+                if (!trans.isEmpty() && LRC_TAG.matcher(trans).find()) {
+                    return orig + TRANS_SEP + trans;
+                }
+                return orig;
+            }
         } catch (Throwable t) {
             Log.w(TAG, "netease fetch failed", t);
-            return "";
         }
+        return "";
+    }
+
+    private String fetchFromKuGou(String title, String artist, long durationMs) {
+        try {
+            String q = artist.isEmpty() ? title : (title + " " + artist);
+            StringBuilder sb = new StringBuilder(
+                    "https://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword=");
+            sb.append(URLEncoder.encode(q, "UTF-8"));
+            if (durationMs > 1000) {
+                sb.append("&duration=").append(durationMs);
+            }
+            String body = httpGet(sb.toString(), null);
+            if (body == null) return "";
+            JSONObject root = new JSONObject(body);
+            JSONArray cands = root.optJSONArray("candidates");
+            if (cands == null || cands.length() == 0) return "";
+            JSONObject first = cands.getJSONObject(0);
+            String id = first.optString("id", "");
+            String accessKey = first.optString("accesskey", "");
+            if (id.isEmpty() || accessKey.isEmpty()) return "";
+
+            String dlUrl = "https://lyrics.kugou.com/download?ver=1&client=pc&id="
+                    + URLEncoder.encode(id, "UTF-8")
+                    + "&accesskey=" + URLEncoder.encode(accessKey, "UTF-8")
+                    + "&fmt=lrc&charset=utf8";
+            String dlBody = httpGet(dlUrl, null);
+            if (dlBody == null) return "";
+            String b64 = new JSONObject(dlBody).optString("content", "");
+            if (b64.isEmpty()) return "";
+            String decoded = new String(Base64.decode(b64, Base64.DEFAULT), StandardCharsets.UTF_8);
+            if (LRC_TAG.matcher(decoded).find()) return decoded;
+        } catch (Throwable t) {
+            Log.w(TAG, "kugou fetch failed", t);
+        }
+        return "";
     }
 
     private String fetchFromLrcLib(String title, String artist, long durationMs) {
@@ -222,8 +295,8 @@ public final class IslandLyricEngine {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
-            conn.setConnectTimeout(4500);
-            conn.setReadTimeout(4500);
+            conn.setConnectTimeout(4000);
+            conn.setReadTimeout(4000);
             conn.setRequestProperty("User-Agent",
                     "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36");
             if (referer != null) {

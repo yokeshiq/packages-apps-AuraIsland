@@ -386,17 +386,29 @@ public final class IslandLyricEngine {
         List<Line> orig = mergeSameTimestamp(parseRawLrc(raw.substring(0, sepIdx)));
         List<Line> trans = parseRawLrc(raw.substring(sepIdx + TRANS_SEP.length()));
         if (trans.isEmpty()) return orig;
+        java.util.HashMap<String, String> textToTrans = new java.util.HashMap<>();
+        for (int idx = 0; idx < orig.size(); idx++) {
+            Line o = orig.get(idx);
+            if (o.text.contains("\n")) continue;
+            long nextMs = (idx + 1 < orig.size()) ? orig.get(idx + 1).timeMs : Long.MAX_VALUE;
+            String best = findNearest(trans, o.timeMs, nextMs);
+            if (!best.isEmpty() && !best.equals(o.text) && !best.equals("//")) {
+                textToTrans.put(o.text, best);
+                o.text = o.text + "\n" + best;
+            }
+        }
+        // 二次兜底：重复副歌/长句若某次漏标翻译时间戳，复用同原词已匹配到的翻译
         for (Line o : orig) {
             if (o.text.contains("\n")) continue;
-            String best = findNearest(trans, o.timeMs);
-            if (!best.isEmpty() && !best.equals(o.text) && !best.equals("//")) {
-                o.text = o.text + "\n" + best;
+            String reused = textToTrans.get(o.text);
+            if (reused != null && !reused.isEmpty()) {
+                o.text = o.text + "\n" + reused;
             }
         }
         return orig;
     }
 
-    private static String findNearest(List<Line> trans, long targetMs) {
+    private static String findNearest(List<Line> trans, long targetMs, long nextOrigMs) {
         int lo = 0, hi = trans.size() - 1;
         while (lo < hi) {
             int mid = (lo + hi) >>> 1;
@@ -404,9 +416,13 @@ public final class IslandLyricEngine {
             else hi = mid;
         }
         String best = "";
-        long bestDiff = 1800; // 放宽容差至 1.8s 并扩大邻域，防止切句时原词与翻译轨错位丢翻译
-        for (int i = Math.max(0, lo - 2); i <= Math.min(trans.size() - 1, lo + 2); i++) {
-            long diff = Math.abs(trans.get(i).timeMs - targetMs);
+        long bestDiff = 2600;
+        for (int i = Math.max(0, lo - 3); i <= Math.min(trans.size() - 1, lo + 3); i++) {
+            long tMs = trans.get(i).timeMs;
+            long diff = Math.abs(tMs - targetMs);
+            if (nextOrigMs != Long.MAX_VALUE && tMs >= nextOrigMs && (tMs - nextOrigMs) < diff) {
+                continue;
+            }
             if (diff <= bestDiff) {
                 bestDiff = diff;
                 best = trans.get(i).text;

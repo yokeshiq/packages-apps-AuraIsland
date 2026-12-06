@@ -869,9 +869,14 @@ public class IslandView {
         if (mLyricMain == null || mLyricCol == null || mExpanded || mClosing || mMode != 1) return;
         if (mLyricMainScrollAnim != null) { mLyricMainScrollAnim.cancel(); mLyricMainScrollAnim = null; }
         if (mLyricTransScrollAnim != null) { mLyricTransScrollAnim.cancel(); mLyricTransScrollAnim = null; }
-        mLyricMain.scrollTo(0, 0);
-        if (mLyricTrans != null) mLyricTrans.scrollTo(0, 0);
-        if (mLyricMarquee) return; // 用户手动开启原生跑马灯时交由系统处理
+        if (mLyricMarquee) {
+            if (mLyricTrans != null) {
+                mLyricTrans.setHorizontallyScrolling(false);
+                mLyricTrans.setEllipsize(TextUtils.TruncateAt.END);
+                mLyricTrans.scrollTo(0, 0);
+            }
+            return; // 用户手动开启原生跑马灯时交由系统处理
+        }
 
         final IslandGeometry.Box pose = mGeometry.collapsed(false);
         final IslandGeometry.Slots slots = mGeometry.slots(false);
@@ -891,10 +896,15 @@ public class IslandView {
         final float textW = tv.getPaint().measureText(tv.getText().toString());
         final int overflow = (int) Math.ceil(textW) - availW + dp(4);
         if (overflow <= dp(2)) {
+            // 关闭 VERY_WIDE(1048576px) 布局，避免 CENTER/END + scrollTo(0,0) 把译文滚出视口
+            tv.setHorizontallyScrolling(false);
+            tv.setEllipsize(TextUtils.TruncateAt.END);
             tv.setGravity(tv == mLyricTrans ? resolveTransGravity() : Gravity.END);
             tv.scrollTo(0, 0);
             return null;
         }
+        tv.setEllipsize(null);
+        tv.setHorizontallyScrolling(true);
         tv.setGravity(Gravity.START);
         tv.scrollTo(0, 0);
         final long durMs = Math.max(550L, Math.min(6000L, mLyricLineDurationMs - 320L));
@@ -1144,7 +1154,8 @@ public class IslandView {
             mLyricMain.setTextSize(mLyricTextSizeSp);
             mLyricMain.setTextColor(mainTint);
             mLyricMain.setIncludeFontPadding(false);
-            mLyricMain.setEllipsize(mLyricMarquee ? TextUtils.TruncateAt.MARQUEE : null);
+            mLyricMain.setHorizontallyScrolling(mLyricMarquee);
+            mLyricMain.setEllipsize(mLyricMarquee ? TextUtils.TruncateAt.MARQUEE : TextUtils.TruncateAt.END);
             mLyricMain.setSelected(mLyricMarquee);
             mLyricMain.setHorizontalFadingEdgeEnabled(true);
             mLyricMain.setFadingEdgeLength(dp(10));
@@ -1152,7 +1163,8 @@ public class IslandView {
             mLyricTrans.setTextColor(subTint);
             if (!mLyricShowTrans) mLyricTrans.setVisibility(View.GONE);
             mLyricTrans.setIncludeFontPadding(false);
-            mLyricTrans.setEllipsize(null);
+            mLyricTrans.setHorizontallyScrolling(false);
+            mLyricTrans.setEllipsize(TextUtils.TruncateAt.END);
             mLyricTrans.setHorizontalFadingEdgeEnabled(true);
             mLyricTrans.setFadingEdgeLength(dp(10));
 
